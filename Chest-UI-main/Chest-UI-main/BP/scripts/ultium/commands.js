@@ -9,7 +9,7 @@
  *   - /ultium:auction                        (opens /auction Chest UI)
  *   - /ultium:stats [player]                 (opens /stats Chest UI)
  *
- * Uses stable @minecraft/server 2.0.0+ `customCommandRegistry` enums
+ * Uses stable @minecraft/server 2.1.0+ `customCommandRegistry` enums
  * (`CommandPermissionLevel`, `CustomCommandParamType`, `CustomCommandStatus`).
  * Also keeps the `!` chat-command fallback when `world.beforeEvents.chatSend` is active.
  */
@@ -183,120 +183,149 @@ export function handleChatCommand(player, rawMessage) {
 }
 
 // ---------------------------------------------------------------------------
-// Native Slash Command Registration (Stable @minecraft/server 2.0.0+)
+// Native Slash Command Registration (Stable @minecraft/server 2.1.0+)
 // ---------------------------------------------------------------------------
+
+function safeRegister(registry, definition, callback) {
+	try {
+		registry.registerCommand(definition, callback);
+	} catch (err) {
+		console.error(`[Ultium Craft] Failed to register command "${definition?.name}":`, err);
+	}
+}
 
 /**
  * Registers native slash commands via `system.beforeEvents.startup`
- * and `customCommandRegistry` using stable 2.0.0+ enums.
+ * and `customCommandRegistry` using stable 2.1.0+ enums.
  */
 export function initCustomCommands() {
-	const startupEvent = system?.beforeEvents?.startup;
-	if (!startupEvent || typeof startupEvent.subscribe !== 'function') {
-		console.warn('[Ultium Craft] customCommandRegistry requires @minecraft/server 2.0.0+.');
-		return;
-	}
+	try {
+		const startupEvent = system?.beforeEvents?.startup;
+		if (!startupEvent || typeof startupEvent.subscribe !== 'function') {
+			console.error('[Ultium Craft] customCommandRegistry requires @minecraft/server 2.1.0+.');
+			return;
+		}
 
-	startupEvent.subscribe(initEvent => {
-		const registry = initEvent?.customCommandRegistry;
-		if (!registry || typeof registry.registerCommand !== 'function') return;
-
-		// /ultium:sell
-		registry.registerCommand(
-			{
-				name: 'ultium:sell',
-				description: 'Open the Ultium Craft Sell UI.',
-				permissionLevel: CommandPermissionLevel.Any,
-			},
-			origin => {
-				const player = origin.sourceEntity;
-				if (player?.typeId === 'minecraft:player') {
-					system.run(() => openSellUI(player));
+		startupEvent.subscribe(initEvent => {
+			try {
+				const registry = initEvent?.customCommandRegistry;
+				if (!registry || typeof registry.registerCommand !== 'function') {
+					console.error('[Ultium Craft] initEvent.customCommandRegistry is unavailable.');
+					return;
 				}
-				return { status: CustomCommandStatus.Success };
-			}
-		);
 
-		// /ultium:auction
-		registry.registerCommand(
-			{
-				name: 'ultium:auction',
-				description: 'Open the Ultium Craft Auction House UI.',
-				permissionLevel: CommandPermissionLevel.Any,
-			},
-			origin => {
-				const player = origin.sourceEntity;
-				if (player?.typeId === 'minecraft:player') {
-					system.run(() => openAuctionUI(player));
-				}
-				return { status: CustomCommandStatus.Success };
-			}
-		);
-
-		// /ultium:stats [player]
-		registry.registerCommand(
-			{
-				name: 'ultium:stats',
-				description: 'View player stats.',
-				permissionLevel: CommandPermissionLevel.Any,
-				optionalParameters: [
-					{ name: 'player', type: CustomCommandParamType.String },
-				],
-			},
-			(origin, targetName) => {
-				const player = origin.sourceEntity;
-				if (player?.typeId === 'minecraft:player') {
-					system.run(() => {
-						const target = targetName ? findOnlinePlayer(targetName) : player;
-						if (targetName && !target) {
-							player.sendMessage(`§cPlayer "${targetName}" is not online.`);
-							return;
+				// /ultium:sell
+				safeRegister(
+					registry,
+					{
+						name: 'ultium:sell',
+						description: 'Open the Ultium Craft Sell UI.',
+						permissionLevel: CommandPermissionLevel.Any,
+						cheatsRequired: false,
+					},
+					origin => {
+						const player = origin.sourceEntity;
+						if (player?.typeId === 'minecraft:player') {
+							system.run(() => openSellUI(player));
 						}
-						openStatsUI(player, target);
-					});
-				}
-				return { status: CustomCommandStatus.Success };
-			}
-		);
+						return { status: CustomCommandStatus.Success };
+					}
+				);
 
-		// /ultium:afk <duration>
-		registry.registerCommand(
-			{
-				name: 'ultium:afk',
-				description: 'Set yourself AFK for a duration (e.g. 30s, 15m, 2h).',
-				permissionLevel: CommandPermissionLevel.Any,
-				mandatoryParameters: [
-					{ name: 'duration', type: CustomCommandParamType.String },
-				],
-			},
-			(origin, duration) => {
-				const player = origin.sourceEntity;
-				if (player?.typeId === 'minecraft:player') {
-					system.run(() => handleAfkCommand(player, duration));
-				}
-				return { status: CustomCommandStatus.Success };
-			}
-		);
+				// /ultium:auction
+				safeRegister(
+					registry,
+					{
+						name: 'ultium:auction',
+						description: 'Open the Ultium Craft Auction House UI.',
+						permissionLevel: CommandPermissionLevel.Any,
+						cheatsRequired: false,
+					},
+					origin => {
+						const player = origin.sourceEntity;
+						if (player?.typeId === 'minecraft:player') {
+							system.run(() => openAuctionUI(player));
+						}
+						return { status: CustomCommandStatus.Success };
+					}
+				);
 
-		// /ultium:pay <target> <amount> <type>
-		registry.registerCommand(
-			{
-				name: 'ultium:pay',
-				description: 'Send money or shards to another player.',
-				permissionLevel: CommandPermissionLevel.Any,
-				mandatoryParameters: [
-					{ name: 'target', type: CustomCommandParamType.String },
-					{ name: 'amount', type: CustomCommandParamType.Integer },
-					{ name: 'type', type: CustomCommandParamType.String },
-				],
-			},
-			(origin, target, amount, type) => {
-				const player = origin.sourceEntity;
-				if (player?.typeId === 'minecraft:player') {
-					system.run(() => handlePayCommand(player, target, amount, type));
-				}
-				return { status: CustomCommandStatus.Success };
+				// /ultium:stats [player]
+				safeRegister(
+					registry,
+					{
+						name: 'ultium:stats',
+						description: 'View player stats.',
+						permissionLevel: CommandPermissionLevel.Any,
+						cheatsRequired: false,
+						optionalParameters: [
+							{ name: 'player', type: CustomCommandParamType.String },
+						],
+					},
+					(origin, targetName) => {
+						const player = origin.sourceEntity;
+						if (player?.typeId === 'minecraft:player') {
+							system.run(() => {
+								const target = targetName ? findOnlinePlayer(targetName) : player;
+								if (targetName && !target) {
+									player.sendMessage(`§cPlayer "${targetName}" is not online.`);
+									return;
+								}
+								openStatsUI(player, target);
+							});
+						}
+						return { status: CustomCommandStatus.Success };
+					}
+				);
+
+				// /ultium:afk <duration>
+				safeRegister(
+					registry,
+					{
+						name: 'ultium:afk',
+						description: 'Set yourself AFK for a duration (e.g. 30s, 15m, 2h).',
+						permissionLevel: CommandPermissionLevel.Any,
+						cheatsRequired: false,
+						mandatoryParameters: [
+							{ name: 'duration', type: CustomCommandParamType.String },
+						],
+					},
+					(origin, duration) => {
+						const player = origin.sourceEntity;
+						if (player?.typeId === 'minecraft:player') {
+							system.run(() => handleAfkCommand(player, duration));
+						}
+						return { status: CustomCommandStatus.Success };
+					}
+				);
+
+				// /ultium:pay <target> <amount> <type>
+				safeRegister(
+					registry,
+					{
+						name: 'ultium:pay',
+						description: 'Send money or shards to another player.',
+						permissionLevel: CommandPermissionLevel.Any,
+						cheatsRequired: false,
+						mandatoryParameters: [
+							{ name: 'target', type: CustomCommandParamType.String },
+							{ name: 'amount', type: CustomCommandParamType.Integer },
+							{ name: 'type', type: CustomCommandParamType.String },
+						],
+					},
+					(origin, target, amount, type) => {
+						const player = origin.sourceEntity;
+						if (player?.typeId === 'minecraft:player') {
+							system.run(() => handlePayCommand(player, target, amount, type));
+						}
+						return { status: CustomCommandStatus.Success };
+					}
+				);
+			} catch (err) {
+				console.error('[Ultium Craft] Error during startup command registration:', err);
 			}
-		);
-	});
+		});
+	} catch (err) {
+		console.error('[Ultium Craft] Failed to initialize custom commands:', err);
+	}
 }

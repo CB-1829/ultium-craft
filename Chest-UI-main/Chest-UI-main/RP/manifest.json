@@ -23,7 +23,7 @@
 	"dependencies": [
 		{
 			"uuid": "ebb30f49-f27e-4da7-db55-cc166d3aa425",
-			"version": [ 1, 5, 0 ]
+			"version": [ 1, 5, 1 ]
 		}
 	]
 }
