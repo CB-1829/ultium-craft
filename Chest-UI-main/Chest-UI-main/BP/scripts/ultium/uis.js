@@ -1,12 +1,13 @@
 /**
  * Ultium Craft — Chest UIs
  * Built using `ChestFormData` from `../extensions/forms.js` matching `Layout.txt` slot-for-slot.
+ * Updated for `@minecraft/server-ui` 2.0.0 (`ModalFormData.textField` options object).
  *
  * UIs included:
- *   - /sell (54-slot double chest) + Item Picker sub-UI
- *   - /auction (54-slot double chest) + Confirm Purchase sub-UI + SL1 Item Picker
+ *   - /ultium:sell (54-slot double chest) + Item Picker sub-UI
+ *   - /ultium:auction (54-slot double chest) + Confirm Purchase sub-UI + SL1 Item Picker
  *   - Set Price sub-UI (54-slot double chest opened from S1 inside /auction)
- *   - /stats [player] (54-slot double chest)
+ *   - /ultium:stats [player] (54-slot double chest)
  */
 
 import { world } from '@minecraft/server';
@@ -45,7 +46,7 @@ const NEXT_TEX = 'minecraft:arrow';
 const EMPTY_SLOT_TEX = 'minecraft:light_gray_stained_glass_pane';
 
 // ===========================================================================
-// /sell — 54-slot Double Chest (Layout.txt)
+// /ultium:sell — 54-slot Double Chest (Layout.txt)
 //   Slots 0–35 (rows 1–4): Open item queue slots
 //   Slots 36–41 (row 5 left) & 45–50 (row 6 left): Open item queue slots
 //   Slots 42–44 & 51: B1 blank filler item
@@ -218,7 +219,9 @@ function openSellItemPicker(player) {
 
 		const qtyModal = new ModalFormData()
 			.title(`Queue ${prettifyItemId(typeId)}`)
-			.textField(`Amount to sell (max ${formatNumber(available)}):`, String(available), String(available));
+			.textField(`Amount to sell (max ${formatNumber(available)}):`, String(available), {
+				defaultValue: String(available),
+			});
 
 		qtyModal.show(player).then(qRes => {
 			if (qRes.canceled) return openSellUI(player);
@@ -238,7 +241,7 @@ function openSellItemPicker(player) {
 }
 
 // ===========================================================================
-// /auction — 54-slot Double Chest (Layout.txt)
+// /ultium:auction — 54-slot Double Chest (Layout.txt)
 //   Slots 0–35 (rows 1–4): Active auction listings (paginated)
 //   Slots 36–44 (row 5): All B1 blank separator row
 //   Slot 45: N1 Previous Page
@@ -472,7 +475,9 @@ function openAuctionItemPicker(player) {
 
 		const qtyModal = new ModalFormData()
 			.title(`List ${prettifyItemId(typeId)}`)
-			.textField(`Quantity to list (max ${formatNumber(available)}):`, String(available), String(available));
+			.textField(`Quantity to list (max ${formatNumber(available)}):`, String(available), {
+				defaultValue: String(available),
+			});
 
 		qtyModal.show(player).then(qRes => {
 			if (qRes.canceled) return openAuctionUI(player);
@@ -720,7 +725,9 @@ function promptCurrencyAmount(player, field, label, current) {
 	const draft = getAuctionDraft(player.id);
 	const modal = new ModalFormData()
 		.title(`Set ${label} Price`)
-		.textField(`Amount (enter 0 to remove):`, String(current ?? 0), String(current ?? 0));
+		.textField(`Amount (enter 0 to remove):`, String(current ?? 0), {
+			defaultValue: String(current ?? 0),
+		});
 
 	modal.show(player).then(res => {
 		if (res.canceled) return openSetPriceUI(player);
@@ -738,8 +745,12 @@ function promptAddMaterial(player, defaultId = 'minecraft:gray_concrete') {
 	const draft = getAuctionDraft(player.id);
 	const modal = new ModalFormData()
 		.title('Add Material Requirement')
-		.textField('Item ID (vanilla or modded):', 'minecraft:gray_concrete', defaultId)
-		.textField('Quantity:', '20000', '1');
+		.textField('Item ID (vanilla or modded):', 'minecraft:gray_concrete', {
+			defaultValue: defaultId,
+		})
+		.textField('Quantity:', '20000', {
+			defaultValue: '1',
+		});
 
 	modal.show(player).then(res => {
 		if (res.canceled) return openSetPriceUI(player);
@@ -772,7 +783,9 @@ function promptEditMaterialEntry(player, index) {
 
 	const modal = new ModalFormData()
 		.title(`Edit ${prettifyItemId(entry.typeId)}`)
-		.textField(`Quantity (0 to remove) — ${entry.typeId}:`, String(entry.amount), String(entry.amount));
+		.textField(`Quantity (0 to remove) — ${entry.typeId}:`, String(entry.amount), {
+			defaultValue: String(entry.amount),
+		});
 
 	modal.show(player).then(res => {
 		if (res.canceled) return openSetPriceUI(player);
@@ -815,7 +828,7 @@ function openPriceMaterialInventoryPicker(player) {
 }
 
 // ===========================================================================
-// /stats [player] — 54-slot Double Chest (Layout.txt)
+// /ultium:stats [player] — 54-slot Double Chest (Layout.txt)
 //   Slot 13: P1 Player skull/avatar item with target username as title
 //   Slots 19–25: ST1–ST7 7 stat items
 //   Slot 40: E1 Exit button

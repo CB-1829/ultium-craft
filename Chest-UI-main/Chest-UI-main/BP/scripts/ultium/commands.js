@@ -1,19 +1,26 @@
 /**
  * Ultium Craft — Commands
  * Pure command-only commands (NO UIs):
- *   - /afk <AMOUNT><S|M|H>      (duration REQUIRED, NO max limit, Shards keep ticking)
- *   - /pay <TARGET> <AMOUNT> <TYPE>  (sends money or shards between players)
+ *   - /ultium:afk <AMOUNT><S|M|H>            (duration REQUIRED, NO max limit, Shards keep ticking)
+ *   - /ultium:pay <TARGET> <AMOUNT> <TYPE>   (sends money or shards between players)
  *
  * UI-opening commands:
- *   - /sell                     (opens /sell Chest UI only — no hand/all subcommands)
- *   - /auction                  (opens /auction Chest UI)
- *   - /stats [player]           (opens /stats Chest UI)
+ *   - /ultium:sell                           (opens /sell Chest UI only — no hand/all subcommands)
+ *   - /ultium:auction                        (opens /auction Chest UI)
+ *   - /ultium:stats [player]                 (opens /stats Chest UI)
  *
- * Supports Bedrock 2.x+ `customCommandRegistry` when available AND provides a
- * `!` chat-command fallback (required on @minecraft/server 1.18.0).
+ * Uses stable @minecraft/server 2.0.0+ `customCommandRegistry` enums
+ * (`CommandPermissionLevel`, `CustomCommandParamType`, `CustomCommandStatus`).
+ * Also keeps the `!` chat-command fallback when `world.beforeEvents.chatSend` is active.
  */
 
-import { world, system } from '@minecraft/server';
+import {
+	world,
+	system,
+	CommandPermissionLevel,
+	CustomCommandParamType,
+	CustomCommandStatus,
+} from '@minecraft/server';
 import {
 	afkTimers,
 	formatDuration,
@@ -58,12 +65,12 @@ export function findOnlinePlayer(name) {
 // ---------------------------------------------------------------------------
 
 /**
- * /afk <AMOUNT><S|M|H>
+ * /ultium:afk <AMOUNT><S|M|H>
  * Duration is REQUIRED, NO max limit, adds `afk` tag, keeps hourly Shards ticking.
  */
 export function handleAfkCommand(player, durationArg) {
 	if (!durationArg) {
-		player.sendMessage('§cUsage: §f/afk <AMOUNT><S|M|H> §7(e.g., 30s, 15m, 2h)');
+		player.sendMessage('§cUsage: §f/ultium:afk <AMOUNT><S|M|H> §7(e.g., 30s, 15m, 2h)');
 		return;
 	}
 	const seconds = parseDuration(durationArg);
@@ -81,12 +88,12 @@ export function handleAfkCommand(player, durationArg) {
 }
 
 /**
- * /pay <TARGET> <AMOUNT> <TYPE>
+ * /ultium:pay <TARGET> <AMOUNT> <TYPE>
  * Sends `money` or `shards` between online players. NO UI.
  */
 export function handlePayCommand(sender, targetName, amountArg, typeArg) {
-	if (!targetName || !amountArg || !typeArg) {
-		sender.sendMessage('§cUsage: §f/pay <TARGET> <AMOUNT> <money|shards>');
+	if (!targetName || amountArg === undefined || amountArg === null || !typeArg) {
+		sender.sendMessage('§cUsage: §f/ultium:pay <TARGET> <AMOUNT> <money|shards>');
 		return;
 	}
 
@@ -106,7 +113,7 @@ export function handlePayCommand(sender, targetName, amountArg, typeArg) {
 		return;
 	}
 
-	const type = typeArg.toLowerCase();
+	const type = String(typeArg).toLowerCase();
 	if (type !== 'money' && type !== 'shards') {
 		sender.sendMessage('§cCurrency type must be §fmoney §cor §fshards§c.');
 		return;
@@ -127,7 +134,7 @@ export function handlePayCommand(sender, targetName, amountArg, typeArg) {
 }
 
 // ---------------------------------------------------------------------------
-// `!` Chat-Command Fallback Router (works on @minecraft/server 1.18.0)
+// `!` Chat-Command Fallback Router (active only when chatSend is available)
 // ---------------------------------------------------------------------------
 
 /**
@@ -176,18 +183,17 @@ export function handleChatCommand(player, rawMessage) {
 }
 
 // ---------------------------------------------------------------------------
-// Native Slash Command Registration (Bedrock 2.x+ customCommandRegistry)
+// Native Slash Command Registration (Stable @minecraft/server 2.0.0+)
 // ---------------------------------------------------------------------------
 
 /**
- * Attempts to register native slash commands via `system.beforeEvents.startup`
- * and `customCommandRegistry` (available in @minecraft/server 2.0.0+).
- * On 1.18.0, this safely skips registration and relies on the `!` fallback.
+ * Registers native slash commands via `system.beforeEvents.startup`
+ * and `customCommandRegistry` using stable 2.0.0+ enums.
  */
 export function initCustomCommands() {
 	const startupEvent = system?.beforeEvents?.startup;
 	if (!startupEvent || typeof startupEvent.subscribe !== 'function') {
-		console.warn('[Ultium Craft] customCommandRegistry requires @minecraft/server 2.x+. Using ! chat-command fallback (!sell, !auction, !stats, !afk, !pay).');
+		console.warn('[Ultium Craft] customCommandRegistry requires @minecraft/server 2.0.0+.');
 		return;
 	}
 
@@ -195,45 +201,47 @@ export function initCustomCommands() {
 		const registry = initEvent?.customCommandRegistry;
 		if (!registry || typeof registry.registerCommand !== 'function') return;
 
-		// /sell
+		// /ultium:sell
 		registry.registerCommand(
 			{
 				name: 'ultium:sell',
 				description: 'Open the Ultium Craft Sell UI.',
-				permissionLevel: 0,
+				permissionLevel: CommandPermissionLevel.Any,
 			},
 			origin => {
 				const player = origin.sourceEntity;
 				if (player?.typeId === 'minecraft:player') {
 					system.run(() => openSellUI(player));
 				}
-				return { status: 0 };
+				return { status: CustomCommandStatus.Success };
 			}
 		);
 
-		// /auction
+		// /ultium:auction
 		registry.registerCommand(
 			{
 				name: 'ultium:auction',
 				description: 'Open the Ultium Craft Auction House UI.',
-				permissionLevel: 0,
+				permissionLevel: CommandPermissionLevel.Any,
 			},
 			origin => {
 				const player = origin.sourceEntity;
 				if (player?.typeId === 'minecraft:player') {
 					system.run(() => openAuctionUI(player));
 				}
-				return { status: 0 };
+				return { status: CustomCommandStatus.Success };
 			}
 		);
 
-		// /stats [player]
+		// /ultium:stats [player]
 		registry.registerCommand(
 			{
 				name: 'ultium:stats',
 				description: 'View player stats.',
-				permissionLevel: 0,
-				optionalParameters: [{ name: 'player', type: 'String' }],
+				permissionLevel: CommandPermissionLevel.Any,
+				optionalParameters: [
+					{ name: 'player', type: CustomCommandParamType.String },
+				],
 			},
 			(origin, targetName) => {
 				const player = origin.sourceEntity;
@@ -247,37 +255,39 @@ export function initCustomCommands() {
 						openStatsUI(player, target);
 					});
 				}
-				return { status: 0 };
+				return { status: CustomCommandStatus.Success };
 			}
 		);
 
-		// /afk <duration>
+		// /ultium:afk <duration>
 		registry.registerCommand(
 			{
 				name: 'ultium:afk',
 				description: 'Set yourself AFK for a duration (e.g. 30s, 15m, 2h).',
-				permissionLevel: 0,
-				mandatoryParameters: [{ name: 'duration', type: 'String' }],
+				permissionLevel: CommandPermissionLevel.Any,
+				mandatoryParameters: [
+					{ name: 'duration', type: CustomCommandParamType.String },
+				],
 			},
 			(origin, duration) => {
 				const player = origin.sourceEntity;
 				if (player?.typeId === 'minecraft:player') {
 					system.run(() => handleAfkCommand(player, duration));
 				}
-				return { status: 0 };
+				return { status: CustomCommandStatus.Success };
 			}
 		);
 
-		// /pay <target> <amount> <type>
+		// /ultium:pay <target> <amount> <type>
 		registry.registerCommand(
 			{
 				name: 'ultium:pay',
 				description: 'Send money or shards to another player.',
-				permissionLevel: 0,
+				permissionLevel: CommandPermissionLevel.Any,
 				mandatoryParameters: [
-					{ name: 'target', type: 'String' },
-					{ name: 'amount', type: 'Integer' },
-					{ name: 'type', type: 'String' },
+					{ name: 'target', type: CustomCommandParamType.String },
+					{ name: 'amount', type: CustomCommandParamType.Integer },
+					{ name: 'type', type: CustomCommandParamType.String },
 				],
 			},
 			(origin, target, amount, type) => {
@@ -285,7 +295,7 @@ export function initCustomCommands() {
 				if (player?.typeId === 'minecraft:player') {
 					system.run(() => handlePayCommand(player, target, amount, type));
 				}
-				return { status: 0 };
+				return { status: CustomCommandStatus.Success };
 			}
 		);
 	});
