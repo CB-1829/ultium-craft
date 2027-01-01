@@ -4,7 +4,7 @@
 		"name": "Chest UI",
 		"description": "Chest UI",
 		"uuid": "792bede7-337e-41e9-09c3-dd20395d1263",
-		"version": [ 1, 5, 0 ],
+		"version": [ 1, 5, 1 ],
 		"min_engine_version": [ 1, 21, 0 ]
 	},
 	"metadata": {
@@ -17,7 +17,7 @@
 		{
 			"type": "resources",
 			"uuid": "2053726d-0fdb-60e3-6783-797d42c52f5e",
-			"version": [ 1, 5, 0 ]
+			"version": [ 1, 5, 1 ]
 		}
 	],
 	"dependencies": [
