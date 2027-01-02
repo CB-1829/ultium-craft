@@ -1,22 +1,52 @@
 /**
- * Ultium Craft — Economy, Player Data, Auctions & Loops
- * Persists per-player stats and active auction listings using Bedrock Dynamic Properties.
+ * Ultium Craft — Economy, Player Data, Vaults, Auctions, Server Config & Loops
+ * Persists per-player stats, chunked multi-page vaults, auction listings, and
+ * live server settings using Bedrock Dynamic Properties.
  */
 
 import { world, system, ItemStack } from '@minecraft/server';
 
 // ---------------------------------------------------------------------------
-// Configuration
+// Live Server Configuration (persisted via World Dynamic Properties)
 // ---------------------------------------------------------------------------
 
-/** Shards awarded every 3600 seconds (1 hour) of player time (ticks during /afk too!). */
-export const SHARDS_PER_HOUR = 10;
+const SERVER_CONFIG_KEY = 'ultium:config';
+
+export const DEFAULT_SERVER_CONFIG = {
+	shardsPerHour: 10,
+	vaultPageCost: 5000,
+	defaultSellPrice: 5,
+};
 
 /** Seconds required per Shard payout cycle. */
 export const SHARD_INTERVAL_SECONDS = 3600;
 
-/** Default fallback unit price for unmapped / modded items in /sell. */
-export const DEFAULT_SELL_PRICE = 5;
+/** Max item slots stored per vault page (rows 1–5; row 6 is controls). */
+export const VAULT_SLOTS_PER_PAGE = 45;
+
+/** Loads live server configuration from World Dynamic Properties. */
+export function getServerConfig() {
+	try {
+		const raw = world.getDynamicProperty(SERVER_CONFIG_KEY);
+		if (typeof raw === 'string' && raw.length > 0) {
+			return { ...DEFAULT_SERVER_CONFIG, ...JSON.parse(raw) };
+		}
+	} catch {}
+	return { ...DEFAULT_SERVER_CONFIG };
+}
+
+/** Saves live server configuration to World Dynamic Properties. */
+export function saveServerConfig(cfg) {
+	try {
+		world.setDynamicProperty(SERVER_CONFIG_KEY, JSON.stringify({
+			shardsPerHour: Math.max(0, Math.floor(Number(cfg.shardsPerHour) || 0)),
+			vaultPageCost: Math.max(0, Math.floor(Number(cfg.vaultPageCost) || 0)),
+			defaultSellPrice: Math.max(0, Math.floor(Number(cfg.defaultSellPrice) || 0)),
+		}));
+	} catch (err) {
+		console.error('[Ultium Craft] Failed to save server config:', err);
+	}
+}
 
 /**
  * Starter base prices for /sell (unit price in Money).
@@ -110,7 +140,10 @@ export const SELL_PRICES = {
 const PLAYER_STATS_KEY = 'ultium:stats';
 const AUCTION_META_KEY = 'ultium:auctions_meta';
 const AUCTION_CHUNK_PREFIX = 'ultium:auctions_chunk_';
-const AUCTION_CHUNK_SIZE = 16000; // Safe margin below 32KB dynamic property limit
+const AUCTION_CHUNK_SIZE = 16000;
+
+const VAULT_OWNERS_KEY = 'ultium:vault_owners';
+const VAULT_CHUNK_SIZE = 16000;
 
 // ---------------------------------------------------------------------------
 // In-Memory Session State
@@ -119,48 +152,39 @@ const AUCTION_CHUNK_SIZE = 16000; // Safe margin below 32KB dynamic property lim
 /** @type {Map<string, number>} player.id -> remaining AFK seconds */
 export const afkTimers = new Map();
 
-/**
- * Per-player /sell queue: Array of { typeId, amount, slotHint }
- * @type {Map<string, Array<{ typeId: string, amount: number }>>}
- */
+/** @type {Map<string, Array<{ typeId: string, amount: number }>>} */
 export const sellQueues = new Map();
 
 /**
- * Per-player /auction listing draft:
+ * Per-player /auction draft:
  * {
- *   item: { typeId: string, amount: number } | null,
- *   price: {
- *     money: number,
- *     shards: number,
- *     emc: number,
- *     materials: Array<{ typeId: string, amount: number }>
- *   },
- *   page: number
+ *   items: Array<{ typeId: string, amount: number }>,
+ *   price: { money, shards, emc, materials: Array<{ typeId, amount }> },
+ *   page: number,
+ *   search: string
  * }
  * @type {Map<string, object>}
  */
 export const auctionDrafts = new Map();
 
-/** Returns or initializes a player's auction draft. */
 export function getAuctionDraft(playerId) {
 	if (!auctionDrafts.has(playerId)) {
 		auctionDrafts.set(playerId, {
-			item: null,
+			items: [],
 			price: { money: 0, shards: 0, emc: 0, materials: [] },
 			page: 0,
+			search: '',
 		});
 	}
 	return auctionDrafts.get(playerId);
 }
 
-/** Resets a player's auction draft (keeps page). */
 export function resetAuctionDraft(playerId) {
 	const current = getAuctionDraft(playerId);
-	current.item = null;
+	current.items = [];
 	current.price = { money: 0, shards: 0, emc: 0, materials: [] };
 }
 
-/** Returns true if a price object has at least one non-zero requirement. */
 export function hasAnyPrice(price) {
 	if (!price) return false;
 	if ((price.money ?? 0) > 0) return true;
@@ -168,6 +192,58 @@ export function hasAnyPrice(price) {
 	if ((price.emc ?? 0) > 0) return true;
 	if (Array.isArray(price.materials) && price.materials.some(m => m.amount > 0)) return true;
 	return false;
+}
+
+/** Backward-compatible item list getter for single-item and multi-item listings. */
+export function getAuctionItems(auc) {
+	if (!auc) return [];
+	if (Array.isArray(auc.items) && auc.items.length > 0) return auc.items;
+	if (auc.item && auc.item.typeId) return [auc.item];
+	return [];
+}
+
+// ---------------------------------------------------------------------------
+// Chunked Dynamic Property Helpers
+// ---------------------------------------------------------------------------
+
+function readChunkedWorldProp(metaKey, chunkPrefix) {
+	try {
+		const metaRaw = world.getDynamicProperty(metaKey);
+		if (typeof metaRaw !== 'string') return null;
+		const meta = JSON.parse(metaRaw);
+		const count = meta?.chunks ?? 0;
+		let combined = '';
+		for (let i = 0; i < count; i++) {
+			const part = world.getDynamicProperty(`${chunkPrefix}${i}`);
+			if (typeof part === 'string') combined += part;
+		}
+		return combined ? JSON.parse(combined) : null;
+	} catch {
+		return null;
+	}
+}
+
+function writeChunkedWorldProp(metaKey, chunkPrefix, data, chunkSize = 16000) {
+	try {
+		const oldMetaRaw = world.getDynamicProperty(metaKey);
+		const oldChunks = typeof oldMetaRaw === 'string' ? (JSON.parse(oldMetaRaw)?.chunks ?? 0) : 0;
+
+		const json = JSON.stringify(data);
+		const newChunks = Math.max(1, Math.ceil(json.length / chunkSize));
+
+		for (let i = 0; i < newChunks; i++) {
+			world.setDynamicProperty(
+				`${chunkPrefix}${i}`,
+				json.slice(i * chunkSize, (i + 1) * chunkSize)
+			);
+		}
+		for (let i = newChunks; i < oldChunks; i++) {
+			world.setDynamicProperty(`${chunkPrefix}${i}`, undefined);
+		}
+		world.setDynamicProperty(metaKey, JSON.stringify({ chunks: newChunks }));
+	} catch (err) {
+		console.error(`[Ultium Craft] Failed to save chunked property ${metaKey}:`, err);
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -179,9 +255,9 @@ function defaultStats() {
 		money: 0,
 		shards: 0,
 		emc: 0,
-		playtime: 0,        // total seconds
-		afkTime: 0,         // total seconds spent AFK
-		shardProgress: 0,   // seconds toward next hourly Shard payout (ticks during AFK!)
+		playtime: 0,
+		afkTime: 0,
+		shardProgress: 0,
 		kills: 0,
 		deaths: 0,
 		auctionsSold: 0,
@@ -189,40 +265,24 @@ function defaultStats() {
 	};
 }
 
-/**
- * Loads a player's stats from Dynamic Properties.
- * @param {import('@minecraft/server').Player} player
- */
 export function getPlayerStats(player) {
 	try {
 		const raw = player.getDynamicProperty(PLAYER_STATS_KEY);
 		if (typeof raw === 'string' && raw.length > 0) {
 			return { ...defaultStats(), ...JSON.parse(raw) };
 		}
-	} catch {
-		// Fall through to default
-	}
+	} catch {}
 	return defaultStats();
 }
 
-/**
- * Saves a player's stats to Dynamic Properties.
- * @param {import('@minecraft/server').Player} player
- * @param {ReturnType<typeof defaultStats>} stats
- */
 export function savePlayerStats(player, stats) {
 	try {
 		player.setDynamicProperty(PLAYER_STATS_KEY, JSON.stringify(stats));
 	} catch (err) {
-		console.warn(`[Ultium Craft] Failed to save stats for ${player.name}:`, err);
+		console.error(`[Ultium Craft] Failed to save stats for ${player.name}:`, err);
 	}
 }
 
-/**
- * Updates a player's stats using a mutator function and saves immediately.
- * @param {import('@minecraft/server').Player} player
- * @param {(stats: ReturnType<typeof defaultStats>) => void} updater
- */
 export function updatePlayerStats(player, updater) {
 	const stats = getPlayerStats(player);
 	updater(stats);
@@ -231,43 +291,144 @@ export function updatePlayerStats(player, updater) {
 }
 
 // ---------------------------------------------------------------------------
-// Economy Helpers
+// Multi-Page Vault Storage (Chunked World Dynamic Properties)
 // ---------------------------------------------------------------------------
 
-/** Returns unit sell price for an item typeId. */
-export function getSellPrice(typeId) {
-	return Object.prototype.hasOwnProperty.call(SELL_PRICES, typeId)
-		? SELL_PRICES[typeId]
-		: DEFAULT_SELL_PRICE;
+function defaultVaultPage() {
+	return {
+		items: [], // Array<{ typeId: string, amount: number }>
+		access: {
+			mode: 'private', // 'private' | 'selected' | 'code'
+			allowedPlayers: [], // string[] (usernames, lowercased on check)
+			code: '',
+		},
+	};
+}
+
+function defaultVaultData(ownerName = '') {
+	return {
+		ownerName,
+		pages: [defaultVaultPage()],
+	};
+}
+
+/** Registry mapping lowercase username -> player.id for offline vault access & admin inspection. */
+export function getVaultOwnersRegistry() {
+	try {
+		const raw = world.getDynamicProperty(VAULT_OWNERS_KEY);
+		if (typeof raw === 'string') return JSON.parse(raw) ?? {};
+	} catch {}
+	return {};
+}
+
+export function registerVaultOwner(player) {
+	try {
+		const reg = getVaultOwnersRegistry();
+		const key = player.name.toLowerCase();
+		if (reg[key] !== player.id) {
+			reg[key] = player.id;
+			world.setDynamicProperty(VAULT_OWNERS_KEY, JSON.stringify(reg));
+		}
+	} catch {}
+}
+
+/** Resolves a player ID from a username (online first, then vault registry). */
+export function resolveVaultOwnerId(name) {
+	if (!name) return null;
+	const lower = name.toLowerCase();
+	const online = world.getAllPlayers().find(p => p.name.toLowerCase() === lower);
+	if (online) return { id: online.id, name: online.name };
+	const reg = getVaultOwnersRegistry();
+	if (reg[lower]) return { id: reg[lower], name };
+	return null;
+}
+
+export function getPlayerVault(ownerId, ownerName = '') {
+	const data = readChunkedWorldProp(
+		`ultium:vault_${ownerId}_meta`,
+		`ultium:vault_${ownerId}_c_`
+	);
+	if (data && Array.isArray(data.pages) && data.pages.length > 0) {
+		return {
+			ownerName: data.ownerName || ownerName || 'Unknown',
+			pages: data.pages.map(p => ({
+				items: Array.isArray(p.items) ? p.items : [],
+				access: {
+					mode: p.access?.mode ?? 'private',
+					allowedPlayers: Array.isArray(p.access?.allowedPlayers) ? p.access.allowedPlayers : [],
+					code: typeof p.access?.code === 'string' ? p.access.code : '',
+				},
+			})),
+		};
+	}
+	return defaultVaultData(ownerName);
+}
+
+export function savePlayerVault(ownerId, vaultData) {
+	writeChunkedWorldProp(
+		`ultium:vault_${ownerId}_meta`,
+		`ultium:vault_${ownerId}_c_`,
+		vaultData,
+		VAULT_CHUNK_SIZE
+	);
+}
+
+export function addVaultPage(ownerId, ownerName) {
+	const vault = getPlayerVault(ownerId, ownerName);
+	vault.pages.push(defaultVaultPage());
+	savePlayerVault(ownerId, vault);
+	return vault;
 }
 
 /**
- * Counts how many of a given item `typeId` a player holds in their inventory.
- * @param {import('@minecraft/server').Player} player
- * @param {string} typeId
- * @returns {number}
+ * Checks whether `viewer` can access `ownerId`'s specific vault page.
+ * Returns { allowed: boolean, reason?: string }.
  */
+export function canAccessVaultPage(viewer, ownerId, page, providedCode = '') {
+	if (viewer.id === ownerId) return { allowed: true };
+
+	const access = page?.access ?? { mode: 'private', allowedPlayers: [], code: '' };
+	if (access.mode === 'private') {
+		return { allowed: false, reason: 'This vault page is Private.' };
+	}
+	if (access.mode === 'selected') {
+		const viewerLower = viewer.name.toLowerCase();
+		const list = (access.allowedPlayers ?? []).map(n => String(n).toLowerCase());
+		if (list.includes(viewerLower)) return { allowed: true };
+		return { allowed: false, reason: 'You are not on the allowed players list for this vault page.' };
+	}
+	if (access.mode === 'code') {
+		if (!access.code) {
+			return { allowed: false, reason: 'Owner has not set an access code yet.' };
+		}
+		if (String(providedCode) === String(access.code)) return { allowed: true };
+		return { allowed: false, reason: 'Incorrect or missing access code.' };
+	}
+	return { allowed: false, reason: 'Access denied.' };
+}
+
+// ---------------------------------------------------------------------------
+// Economy Helpers
+// ---------------------------------------------------------------------------
+
+export function getSellPrice(typeId) {
+	if (Object.prototype.hasOwnProperty.call(SELL_PRICES, typeId)) {
+		return SELL_PRICES[typeId];
+	}
+	return getServerConfig().defaultSellPrice;
+}
+
 export function countMaterial(player, typeId) {
 	const inv = player.getComponent('inventory')?.container;
 	if (!inv) return 0;
 	let total = 0;
 	for (let i = 0; i < inv.size; i++) {
 		const item = inv.getItem(i);
-		if (item && item.typeId === typeId) {
-			total += item.amount;
-		}
+		if (item && item.typeId === typeId) total += item.amount;
 	}
 	return total;
 }
 
-/**
- * Removes `amount` of `typeId` from a player's inventory.
- * Returns true if the full amount was removed; otherwise makes no partial changes and returns false.
- * @param {import('@minecraft/server').Player} player
- * @param {string} typeId
- * @param {number} amount
- * @returns {boolean}
- */
 export function removeMaterial(player, typeId, amount) {
 	const needed = Math.floor(amount);
 	if (needed <= 0) return true;
@@ -292,14 +453,6 @@ export function removeMaterial(player, typeId, amount) {
 	return remaining === 0;
 }
 
-/**
- * Gives `amount` of `typeId` to a player's inventory (splits into valid stacks,
- * drops overflow at the player's location if inventory is full).
- * @param {import('@minecraft/server').Player} player
- * @param {string} typeId
- * @param {number} amount
- * @returns {boolean}
- */
 export function giveMaterial(player, typeId, amount) {
 	const total = Math.floor(amount);
 	if (total <= 0) return true;
@@ -331,11 +484,6 @@ export function giveMaterial(player, typeId, amount) {
 	return true;
 }
 
-/**
- * Returns a consolidated map of inventory items `{ typeId -> totalAmount }`.
- * @param {import('@minecraft/server').Player} player
- * @returns {Map<string, number>}
- */
 export function getInventorySummary(player) {
 	const summary = new Map();
 	const inv = player.getComponent('inventory')?.container;
@@ -349,64 +497,18 @@ export function getInventorySummary(player) {
 }
 
 // ---------------------------------------------------------------------------
-// Auction Listings Persistence (Chunked World Dynamic Properties)
+// Auction Listings Persistence
 // ---------------------------------------------------------------------------
 
-/**
- * Loads all active auction listings.
- * Each listing:
- * {
- *   id: string,
- *   sellerId: string,
- *   sellerName: string,
- *   item: { typeId: string, amount: number },
- *   price: { money: number, shards: number, emc: number, materials: Array<{ typeId: string, amount: number }> },
- *   createdAt: number
- * }
- */
 export function getAuctions() {
-	try {
-		const metaRaw = world.getDynamicProperty(AUCTION_META_KEY);
-		if (typeof metaRaw !== 'string') return [];
-		const meta = JSON.parse(metaRaw);
-		const chunkCount = meta?.chunks ?? 0;
-		let combined = '';
-		for (let i = 0; i < chunkCount; i++) {
-			const part = world.getDynamicProperty(`${AUCTION_CHUNK_PREFIX}${i}`);
-			if (typeof part === 'string') combined += part;
-		}
-		if (!combined) return [];
-		const parsed = JSON.parse(combined);
-		return Array.isArray(parsed) ? parsed : [];
-	} catch {
-		return [];
-	}
+	const parsed = readChunkedWorldProp(AUCTION_META_KEY, AUCTION_CHUNK_PREFIX);
+	return Array.isArray(parsed) ? parsed : [];
 }
 
-/** Saves the full auction listings array into chunked world Dynamic Properties. */
 export function saveAuctions(auctions) {
-	try {
-		const oldMetaRaw = world.getDynamicProperty(AUCTION_META_KEY);
-		const oldChunks = typeof oldMetaRaw === 'string' ? (JSON.parse(oldMetaRaw)?.chunks ?? 0) : 0;
-
-		const json = JSON.stringify(auctions);
-		const newChunks = Math.max(1, Math.ceil(json.length / AUCTION_CHUNK_SIZE));
-
-		for (let i = 0; i < newChunks; i++) {
-			const slice = json.slice(i * AUCTION_CHUNK_SIZE, (i + 1) * AUCTION_CHUNK_SIZE);
-			world.setDynamicProperty(`${AUCTION_CHUNK_PREFIX}${i}`, slice);
-		}
-		// Clean up unused trailing chunks
-		for (let i = newChunks; i < oldChunks; i++) {
-			world.setDynamicProperty(`${AUCTION_CHUNK_PREFIX}${i}`, undefined);
-		}
-		world.setDynamicProperty(AUCTION_META_KEY, JSON.stringify({ chunks: newChunks }));
-	} catch (err) {
-		console.warn('[Ultium Craft] Failed to save auctions:', err);
-	}
+	writeChunkedWorldProp(AUCTION_META_KEY, AUCTION_CHUNK_PREFIX, auctions, AUCTION_CHUNK_SIZE);
 }
 
-/** Generates a simple unique ID for an auction listing. */
 export function generateAuctionId() {
 	return `auc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -415,13 +517,11 @@ export function generateAuctionId() {
 // Formatting Helpers
 // ---------------------------------------------------------------------------
 
-/** Formats a number with commas (e.g., 30000 -> "30,000"). */
 export function formatNumber(value) {
 	const n = Math.floor(Number(value) || 0);
 	return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** Formats seconds as `Xh Ym Zs`. */
 export function formatDuration(totalSeconds) {
 	const s = Math.max(0, Math.floor(totalSeconds));
 	const hours = Math.floor(s / 3600);
@@ -432,16 +532,12 @@ export function formatDuration(totalSeconds) {
 	return `${secs}s`;
 }
 
-/** Converts an item typeId like `minecraft:gray_concrete` into `Gray Concrete`. */
 export function prettifyItemId(typeId) {
 	if (!typeId) return 'Unknown Item';
 	const short = typeId.includes(':') ? typeId.split(':')[1] : typeId;
-	return short
-		.replace(/_/g, ' ')
-		.replace(/\b\w/g, c => c.toUpperCase());
+	return short.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
-/** Builds readable lore lines describing an auction price bundle. */
 export function formatPriceLines(price) {
 	const lines = [];
 	if ((price.money ?? 0) > 0) lines.push(`§aMoney: §f$${formatNumber(price.money)}`);
@@ -462,13 +558,17 @@ export function formatPriceLines(price) {
 // Background Loops & Listeners
 // ---------------------------------------------------------------------------
 
-/**
- * Starts the 1-second playtime, AFK timer, and hourly Shard payout loop,
- * plus the kill/death tracking listener.
- */
 export function initDataAndLoops() {
+	// Register online players in vault owner registry
+	for (const player of world.getAllPlayers()) {
+		registerVaultOwner(player);
+	}
+
 	// 1-second tick loop (20 ticks)
 	system.runInterval(() => {
+		const cfg = getServerConfig();
+		const shardsPerHour = cfg.shardsPerHour ?? DEFAULT_SERVER_CONFIG.shardsPerHour;
+
 		for (const player of world.getAllPlayers()) {
 			const stats = getPlayerStats(player);
 			stats.playtime += 1;
@@ -477,9 +577,9 @@ export function initDataAndLoops() {
 			stats.shardProgress += 1;
 			if (stats.shardProgress >= SHARD_INTERVAL_SECONDS) {
 				stats.shardProgress -= SHARD_INTERVAL_SECONDS;
-				stats.shards += SHARDS_PER_HOUR;
+				stats.shards += shardsPerHour;
 				player.sendMessage(
-					`§d[Ultium] §fHourly reward! You earned §d+${SHARDS_PER_HOUR} Shards§f.`
+					`§d[Ultium] §fHourly reward! You earned §d+${formatNumber(shardsPerHour)} Shards§f.`
 				);
 			}
 
@@ -518,10 +618,11 @@ export function initDataAndLoops() {
 		}
 	});
 
-	// Clean up stale in-memory AFK tag if a player rejoins without an active timer
+	// Register joining player for vault owner lookup & clean stale AFK tag
 	world.afterEvents.playerSpawn.subscribe(event => {
 		if (!event.initialSpawn) return;
 		const player = event.player;
+		registerVaultOwner(player);
 		if (!afkTimers.has(player.id)) {
 			try {
 				if (player.hasTag('afk')) player.removeTag('afk');

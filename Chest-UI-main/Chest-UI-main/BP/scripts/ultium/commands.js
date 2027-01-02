@@ -8,10 +8,12 @@
  *   - /ultium:sell                           (opens /sell Chest UI only — no hand/all subcommands)
  *   - /ultium:auction                        (opens /auction Chest UI)
  *   - /ultium:stats [player]                 (opens /stats Chest UI)
+ *   - /ultium:vault [owner] [code]           (opens multi-page Vault Chest UI)
+ *   - /ultium:admin                          (Admin-only Chest UI hub: role:Admin / role:Owner)
  *
  * Uses stable @minecraft/server 2.1.0+ `customCommandRegistry` enums
  * (`CommandPermissionLevel`, `CustomCommandParamType`, `CustomCommandStatus`).
- * Also keeps the `!` chat-command fallback when `world.beforeEvents.chatSend` is active.
+ * No Beta APIs, `cheatsRequired: false`, try/catch around registration.
  */
 
 import {
@@ -27,19 +29,21 @@ import {
 	formatNumber,
 	updatePlayerStats,
 	getPlayerStats,
+	resolveVaultOwnerId,
 } from './data.js';
-import { openSellUI, openAuctionUI, openStatsUI } from './uis.js';
+import { getPlayerRoles } from './roles.js';
+import {
+	openSellUI,
+	openAuctionUI,
+	openStatsUI,
+	openVaultUI,
+	openAdminUI,
+} from './uis.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Parses a duration string like `30s`, `15m`, `2h` (case-insensitive).
- * No maximum limit. Returns seconds or null if invalid.
- * @param {string} raw
- * @returns {number | null}
- */
 export function parseDuration(raw) {
 	if (typeof raw !== 'string') return null;
 	const match = raw.trim().match(/^(\d+)([smhSMH])$/);
@@ -53,21 +57,21 @@ export function parseDuration(raw) {
 	return null;
 }
 
-/** Finds an online player by exact or case-insensitive username. */
 export function findOnlinePlayer(name) {
 	if (!name) return undefined;
 	const lower = name.toLowerCase();
 	return world.getAllPlayers().find(p => p.name.toLowerCase() === lower);
 }
 
+export function isAdmin(player) {
+	const roles = getPlayerRoles(player);
+	return roles.includes('Admin') || roles.includes('Owner');
+}
+
 // ---------------------------------------------------------------------------
 // Pure Command-Only Handlers (NO UI)
 // ---------------------------------------------------------------------------
 
-/**
- * /ultium:afk <AMOUNT><S|M|H>
- * Duration is REQUIRED, NO max limit, adds `afk` tag, keeps hourly Shards ticking.
- */
 export function handleAfkCommand(player, durationArg) {
 	if (!durationArg) {
 		player.sendMessage('§cUsage: §f/ultium:afk <AMOUNT><S|M|H> §7(e.g., 30s, 15m, 2h)');
@@ -87,10 +91,6 @@ export function handleAfkCommand(player, durationArg) {
 	world.sendMessage(`§7${player.name} is now [AFK] for ${formatted}.`);
 }
 
-/**
- * /ultium:pay <TARGET> <AMOUNT> <TYPE>
- * Sends `money` or `shards` between online players. NO UI.
- */
 export function handlePayCommand(sender, targetName, amountArg, typeArg) {
 	if (!targetName || amountArg === undefined || amountArg === null || !typeArg) {
 		sender.sendMessage('§cUsage: §f/ultium:pay <TARGET> <AMOUNT> <money|shards>');
@@ -133,14 +133,31 @@ export function handlePayCommand(sender, targetName, amountArg, typeArg) {
 	target.sendMessage(`§a[Ultium] §fYou received ${displayAmount} from §f${sender.name}§f.`);
 }
 
+function handleVaultCommand(player, ownerName, code) {
+	if (!ownerName) {
+		openVaultUI(player, player.id, player.name, 0, '');
+		return;
+	}
+	const resolved = resolveVaultOwnerId(ownerName);
+	if (!resolved) {
+		player.sendMessage(`§c[Ultium] No vault found for player "${ownerName}".`);
+		return;
+	}
+	openVaultUI(player, resolved.id, resolved.name, 0, code ?? '');
+}
+
+function handleAdminCommand(player) {
+	if (!isAdmin(player)) {
+		player.sendMessage('§c[Ultium] Permission denied. Requires role:Admin or role:Owner.');
+		return;
+	}
+	openAdminUI(player);
+}
+
 // ---------------------------------------------------------------------------
 // `!` Chat-Command Fallback Router (active only when chatSend is available)
 // ---------------------------------------------------------------------------
 
-/**
- * Handles `!`-prefixed commands from chatSend.
- * Returns true if the message was recognized as a command.
- */
 export function handleChatCommand(player, rawMessage) {
 	const stripped = rawMessage.slice(1).trim();
 	if (!stripped) return false;
@@ -150,7 +167,6 @@ export function handleChatCommand(player, rawMessage) {
 
 	switch (cmd) {
 		case 'sell':
-			// Only opens /sell menu (no hand/all subcommands)
 			openSellUI(player);
 			return true;
 
@@ -168,6 +184,14 @@ export function handleChatCommand(player, rawMessage) {
 			openStatsUI(player, target);
 			return true;
 		}
+
+		case 'vault':
+			handleVaultCommand(player, args[0], args[1]);
+			return true;
+
+		case 'admin':
+			handleAdminCommand(player);
+			return true;
 
 		case 'afk':
 			handleAfkCommand(player, args[0]);
@@ -194,10 +218,6 @@ function safeRegister(registry, definition, callback) {
 	}
 }
 
-/**
- * Registers native slash commands via `system.beforeEvents.startup`
- * and `customCommandRegistry` using stable 2.1.0+ enums.
- */
 export function initCustomCommands() {
 	try {
 		const startupEvent = system?.beforeEvents?.startup;
@@ -273,6 +293,46 @@ export function initCustomCommands() {
 								}
 								openStatsUI(player, target);
 							});
+						}
+						return { status: CustomCommandStatus.Success };
+					}
+				);
+
+				// /ultium:vault [owner] [code]
+				safeRegister(
+					registry,
+					{
+						name: 'ultium:vault',
+						description: 'Open your personal vault or a shared player vault.',
+						permissionLevel: CommandPermissionLevel.Any,
+						cheatsRequired: false,
+						optionalParameters: [
+							{ name: 'owner', type: CustomCommandParamType.String },
+							{ name: 'code', type: CustomCommandParamType.String },
+						],
+					},
+					(origin, ownerName, code) => {
+						const player = origin.sourceEntity;
+						if (player?.typeId === 'minecraft:player') {
+							system.run(() => handleVaultCommand(player, ownerName, code));
+						}
+						return { status: CustomCommandStatus.Success };
+					}
+				);
+
+				// /ultium:admin
+				safeRegister(
+					registry,
+					{
+						name: 'ultium:admin',
+						description: 'Open the Admin-only Ultium Craft hub.',
+						permissionLevel: CommandPermissionLevel.Any,
+						cheatsRequired: false,
+					},
+					origin => {
+						const player = origin.sourceEntity;
+						if (player?.typeId === 'minecraft:player') {
+							system.run(() => handleAdminCommand(player));
 						}
 						return { status: CustomCommandStatus.Success };
 					}
