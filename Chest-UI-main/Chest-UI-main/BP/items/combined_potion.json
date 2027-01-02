@@ -1,0 +1,24 @@
+{
+	"format_version": "1.20.80",
+	"minecraft:item": {
+		"description": {
+			"identifier": "ultium:combined_potion",
+			"menu_category": { "category": "none" }
+		},
+		"components": {
+			"minecraft:max_stack_size": 1,
+			"minecraft:icon": { "texture": "ultium_combined_potion" },
+			"minecraft:display_name": { "value": "Combined Potion" },
+			"minecraft:glint": true,
+			"minecraft:use_modifiers": {
+				"use_duration": 1.6,
+				"movement_modifier": 0.35
+			},
+			"minecraft:food": {
+				"nutrition": 0,
+				"saturation_modifier": 0,
+				"can_always_eat": true
+			}
+		}
+	}
+}

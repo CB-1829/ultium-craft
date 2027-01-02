@@ -1,0 +1,25 @@
+{
+	"format_version": "1.20.10",
+	"minecraft:recipe_shaped": {
+		"description": {
+			"identifier": "ultium:potion_combiner"
+		},
+		"tags": [ "crafting_table" ],
+		"pattern": [
+			" C ",
+			"ABA",
+			"ODO"
+		],
+		"key": {
+			"C": { "item": "minecraft:copper_ingot" },
+			"A": { "item": "minecraft:amethyst_shard" },
+			"B": { "item": "minecraft:brewing_stand" },
+			"O": { "item": "minecraft:obsidian" },
+			"D": { "item": "minecraft:cauldron" }
+		},
+		"result": {
+			"item": "ultium:potion_combiner",
+			"count": 1
+		}
+	}
+}

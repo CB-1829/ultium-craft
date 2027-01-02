@@ -1,0 +1,24 @@
+{
+	"format_version": "1.20.80",
+	"minecraft:block": {
+		"description": {
+			"identifier": "ultium:potion_combiner",
+			"menu_category": {
+				"category": "items",
+				"group": "itemGroup.name.brewing"
+			}
+		},
+		"components": {
+			"minecraft:geometry": "minecraft:geometry.full_block",
+			"minecraft:material_instances": {
+				"*": { "texture": "potion_combiner_side", "render_method": "opaque" },
+				"up": { "texture": "potion_combiner_top", "render_method": "opaque" },
+				"north": { "texture": "potion_combiner_front", "render_method": "opaque" }
+			},
+			"minecraft:destructible_by_mining": { "seconds_to_destroy": 2.5 },
+			"minecraft:destructible_by_explosion": { "explosion_resistance": 6.0 },
+			"minecraft:map_color": "#5b3b8c",
+			"minecraft:light_emission": 4
+		}
+	}
+}

@@ -15,6 +15,12 @@
 		"ultium_vault": { "textures": "textures/items/ultium_vault" },
 		"ultium_buy_page": { "textures": "textures/items/ultium_buy_page" },
 		"ultium_add": { "textures": "textures/items/ultium_add" },
-		"ultium_bundle": { "textures": "textures/items/ultium_bundle" }
+		"ultium_bundle": { "textures": "textures/items/ultium_bundle" },
+		"ultium_combiner_fuel_gauge": { "textures": "textures/items/ultium_combiner_fuel_gauge" },
+		"ultium_combiner_arrow_l": { "textures": "textures/items/ultium_combiner_arrow_l" },
+		"ultium_combiner_arrow_r": { "textures": "textures/items/ultium_combiner_arrow_r" },
+		"ultium_combiner_core": { "textures": "textures/items/ultium_combiner_core" },
+		"ultium_combiner_frame": { "textures": "textures/items/ultium_combiner_frame" },
+		"ultium_combined_potion": { "textures": "textures/items/ultium_combined_potion" }
 	}
 }
