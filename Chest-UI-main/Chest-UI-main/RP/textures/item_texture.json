@@ -1,0 +1,20 @@
+{
+	"resource_pack_name": "ultium_craft",
+	"texture_name": "atlas.items",
+	"texture_data": {
+		"ultium_blank": { "textures": "textures/items/ultium_blank" },
+		"ultium_prev": { "textures": "textures/items/ultium_prev" },
+		"ultium_next": { "textures": "textures/items/ultium_next" },
+		"ultium_exit": { "textures": "textures/items/ultium_exit" },
+		"ultium_confirm": { "textures": "textures/items/ultium_confirm" },
+		"ultium_cancel": { "textures": "textures/items/ultium_cancel" },
+		"ultium_search": { "textures": "textures/items/ultium_search" },
+		"ultium_settings": { "textures": "textures/items/ultium_settings" },
+		"ultium_price": { "textures": "textures/items/ultium_price" },
+		"ultium_admin": { "textures": "textures/items/ultium_admin" },
+		"ultium_vault": { "textures": "textures/items/ultium_vault" },
+		"ultium_buy_page": { "textures": "textures/items/ultium_buy_page" },
+		"ultium_add": { "textures": "textures/items/ultium_add" },
+		"ultium_bundle": { "textures": "textures/items/ultium_bundle" }
+	}
+}

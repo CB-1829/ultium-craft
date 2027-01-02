@@ -1,0 +1,7 @@
+{
+	"format_version": "1.20.80",
+	"minecraft:item": {
+		"description": { "identifier": "ultium:ui_cancel", "menu_category": { "category": "none" } },
+		"components": { "minecraft:icon": { "texture": "ultium_cancel" }, "minecraft:display_name": { "value": "Cancel" } }
+	}
+}

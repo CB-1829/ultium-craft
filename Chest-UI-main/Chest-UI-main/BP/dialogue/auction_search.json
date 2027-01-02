@@ -1,0 +1,42 @@
+{
+	"format_version": "1.17",
+	"minecraft:npc_dialogue": {
+		"scenes": [
+			{
+				"scene_tag": "ultium_auction_search",
+				"npc_name": { "rawtext": [ { "text": "§l§6Auction Search" } ] },
+				"text": {
+					"rawtext": [
+						{ "text": "Choose a quick filter for the Auction House.\n§7Note: Bedrock NPC dialogues only support buttons, not typed text boxes. Choose 'Custom Search' for keyword input." }
+					]
+				},
+				"buttons": [
+					{
+						"name": { "rawtext": [ { "text": "All Listings" } ] },
+						"commands": [ "/ultium:auction" ]
+					},
+					{
+						"name": { "rawtext": [ { "text": "Ores & Gems" } ] },
+						"commands": [ "/tell @initiator §eFilter tip: open /ultium:auction -> Search -> Ores & Gems" ]
+					},
+					{
+						"name": { "rawtext": [ { "text": "Blocks" } ] },
+						"commands": [ "/tell @initiator §eFilter tip: open /ultium:auction -> Search -> Blocks" ]
+					},
+					{
+						"name": { "rawtext": [ { "text": "Tools & Armor" } ] },
+						"commands": [ "/tell @initiator §eFilter tip: open /ultium:auction -> Search -> Tools & Armor" ]
+					},
+					{
+						"name": { "rawtext": [ { "text": "Food & Farming" } ] },
+						"commands": [ "/tell @initiator §eFilter tip: open /ultium:auction -> Search -> Food & Farming" ]
+					},
+					{
+						"name": { "rawtext": [ { "text": "Close" } ] },
+						"commands": [ "" ]
+					}
+				]
+			}
+		]
+	}
+}
