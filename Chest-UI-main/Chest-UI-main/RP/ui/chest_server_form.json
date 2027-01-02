@@ -46,7 +46,7 @@
                     "type": "image",
                     "texture": "$border_and_background_texture",
                     "layer": 0,
-                    "size": [ // this line took a decade to figure out
+                    "size": [
                         "100%c + 14px",
                         "100%c + 11px"
                     ],
@@ -129,7 +129,6 @@
             }
         ]
     },
-    // Add dynamic/custom sizing scales and edit forms.js -> sizes
     "chest_panel": {
         "type": "panel",
         "size": [
@@ -226,6 +225,7 @@
             18
         ],
         "layer": 1,
+        "clips_children": false,
         "controls": [
             {
                 "bg@chest_ui.cell": {}
@@ -316,6 +316,7 @@
             16,
             16
         ],
+        "clips_children": false,
         "controls": [
             {
                 "item@beacon.item_renderer": {
@@ -332,6 +333,9 @@
             },
             {
                 "non_renderer_item@chest_ui.non_renderer_item": {}
+            },
+            {
+                "oversized_item@chest_ui.oversized_item": {}
             }
         ]
     },
@@ -341,6 +345,7 @@
             18,
             18
         ],
+        "clips_children": false,
         "controls": [
             {
                 "item@beacon.item_renderer": {
@@ -368,6 +373,9 @@
                 "non_renderer_item@chest_ui.non_renderer_item": {}
             },
             {
+                "oversized_item@chest_ui.oversized_item": {}
+            },
+            {
                 "item_details@chest_ui.item_details": {}
             },
             {
@@ -384,6 +392,7 @@
             16,
             16
         ],
+        "clips_children": false,
         "controls": [
             {
                 "item@beacon.item_renderer": {
@@ -400,6 +409,9 @@
             },
             {
                 "non_renderer_item@chest_ui.non_renderer_item": {}
+            },
+            {
+                "oversized_item@chest_ui.oversized_item": {}
             },
             {
                 "focus_border@chest_ui.focus_border": {}
@@ -590,6 +602,11 @@
                 "binding_collection_name": "form_buttons"
             },
             {
+                "binding_name": "#form_button_text",
+                "binding_type": "collection",
+                "binding_collection_name": "form_buttons"
+            },
+            {
                 "binding_type": "view",
                 "source_property_name": "(not ((#texture = '') or (#texture = 'loading')))",
                 "target_property_name": "#visible"
@@ -597,6 +614,48 @@
             {
                 "binding_type": "view",
                 "source_property_name": "(('%.8s' * #texture) = 'textures')",
+                "target_property_name": "#visible"
+            },
+            {
+                "binding_type": "view",
+                "source_property_name": "((#form_button_text - '§o§v') = #form_button_text)",
+                "target_property_name": "#visible"
+            }
+        ]
+    },
+    "oversized_item": {
+        "type": "image",
+        "size": [
+            30,
+            30
+        ],
+        "layer": 12,
+        "allow_clipping": false,
+        "bindings": [
+            {
+                "binding_name": "#form_button_texture",
+                "binding_name_override": "#texture",
+                "binding_type": "collection",
+                "binding_collection_name": "form_buttons"
+            },
+            {
+                "binding_name": "#form_button_text",
+                "binding_type": "collection",
+                "binding_collection_name": "form_buttons"
+            },
+            {
+                "binding_type": "view",
+                "source_property_name": "(not ((#texture = '') or (#texture = 'loading')))",
+                "target_property_name": "#visible"
+            },
+            {
+                "binding_type": "view",
+                "source_property_name": "(('%.8s' * #texture) = 'textures')",
+                "target_property_name": "#visible"
+            },
+            {
+                "binding_type": "view",
+                "source_property_name": "(not ((#form_button_text - '§o§v') = #form_button_text))",
                 "target_property_name": "#visible"
             }
         ]

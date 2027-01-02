@@ -10,6 +10,7 @@
  *   - /ultium:stats [player]                 (opens /stats Chest UI)
  *   - /ultium:vault [owner] [code]           (opens multi-page Vault Chest UI)
  *   - /ultium:admin                          (Admin-only Chest UI hub: role:Admin / role:Owner)
+ *   - /ultium:combiner                       (opens Potion Combiner Chest UI)
  *
  * Uses stable @minecraft/server 2.1.0+ `customCommandRegistry` enums
  * (`CommandPermissionLevel`, `CustomCommandParamType`, `CustomCommandStatus`).
@@ -39,6 +40,7 @@ import {
 	openVaultUI,
 	openAdminUI,
 } from './uis.js';
+import { openCombinerUI } from './combiner.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -193,6 +195,10 @@ export function handleChatCommand(player, rawMessage) {
 			handleAdminCommand(player);
 			return true;
 
+		case 'combiner':
+			openCombinerUI(player);
+			return true;
+
 		case 'afk':
 			handleAfkCommand(player, args[0]);
 			return true;
@@ -333,6 +339,24 @@ export function initCustomCommands() {
 						const player = origin.sourceEntity;
 						if (player?.typeId === 'minecraft:player') {
 							system.run(() => handleAdminCommand(player));
+						}
+						return { status: CustomCommandStatus.Success };
+					}
+				);
+
+				// /ultium:combiner
+				safeRegister(
+					registry,
+					{
+						name: 'ultium:combiner',
+						description: 'Open the Potion Combiner Chest UI.',
+						permissionLevel: CommandPermissionLevel.Any,
+						cheatsRequired: false,
+					},
+					origin => {
+						const player = origin.sourceEntity;
+						if (player?.typeId === 'minecraft:player') {
+							system.run(() => openCombinerUI(player));
 						}
 						return { status: CustomCommandStatus.Success };
 					}
