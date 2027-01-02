@@ -1,4 +1,4 @@
-# Ultium Craft — Script API Guide (v1.7.1)
+# Ultium Craft — Script API Guide (v1.7.2)
 
 The **Behavior Pack** and **Resource Pack** live inside `Chest-UI-main/Chest-UI-main/BP/` and `Chest-UI-main/Chest-UI-main/RP/`.
 
@@ -17,44 +17,41 @@ Targets **stable `@minecraft/server` `2.1.0`** + **`@minecraft/server-ui` `2.0.0
 | `/ultium:afk <AMOUNT><S\|M\|H>` | **Command-only (no UI).** Required duration, no max limit. Shards keep ticking during AFK. |
 | `/ultium:pay <TARGET> <AMOUNT> <money\|shards>` | **Command-only (no UI).** Transfers Money or Shards between online players. |
 
+## Giant Unclipped UI Tiers (`RP/ui/chest_server_form.json`)
+
+The vanilla chest background stays untouched. Giant unclipped UI items cover the gray slot lines around the Potion Combiner (`clips_children: false` on parent containers, `allow_clipping: false` on each image, `non_renderer_item` hidden for all markers):
+
+| Marker | Size | Layer | Purpose |
+|---|---|---|---|
+| `§o§p` | **`164×56`** | `8` | Full 9×3 machine backdrop plate (hover tooltip & slot highlight suppressed) |
+| `§o§w` | **`164×24`** | `10` | Full 9-slot wide horizontal banner/bar (hover suppressed) |
+| `§o§s` | **`24×72`** | `11` | Vertical side trim pillar/pipe (hover suppressed) |
+| `§o§v` | **`48×48`** | `12` | Oversized gauges, arrows, 4-frame progress bars, ready output |
+| `§o§x` | **`64×64`** | `14` | Huge centerpiece crest & alchemy core |
+| *(default)* | **`16×16`** | `16` | Interactive slots (Fuel `13`, Potion A `29`, Potion B `33`, bottom controls) |
+
 ## Potion Combiner (`ultium:potion_combiner`)
 
-### Crafting Recipe (`BP/recipes/potion_combiner.json`)
-```
-[ ] [Copper Ingot] [ ]
-[Amethyst] [Brewing Stand] [Amethyst]
-[Obsidian] [Cauldron] [Obsidian]
-```
+### 54-Slot Machine Layout
+- **Slot 4:** `§o§p` `ultium_combiner_bg_top` (`164×56`, `layer: 8`) — covers rows 0–2
+- **Slot 13:** **Fuel** (interactive, `layer: 16`)
+- **Slots 18 & 26:** `§o§s` `ultium_combiner_pillar` (`24×72`, `layer: 11`) — side trim pipes
+- **Slot 22:** `§o§v` `ultium_combiner_fuel_gauge` (`48×48`, `layer: 12`)
+- **Slot 29:** **Potion A** (interactive, `layer: 16`)
+- **Slots 30 & 32:** `§o§v` arrows → 4-frame progress bars (`25% / 50% / 75% / 100%`)
+- **Slot 31:** `§o§x` `ultium_combiner_core` (`64×64`, `layer: 14`) → replaced with `§o§v` `ultium:combined_potion` (`48×48`, `layer: 12`) at 100%
+- **Slot 33:** **Potion B** (interactive, `layer: 16`)
+- **Slot 40:** `§o§p` `ultium_combiner_bg_mid` (`164×56`, `layer: 8`) — covers rows 3–5
+- **Bottom Controls (`layer: 16`):** `45` Load Fuel, `47` Load Potion A, `49` Exit, `51` Load Potion B, `53` Fuel Tiers Help
 
-### 54-Slot Cross / T-Layout
-- **Slot 4:** Huge frame centerpiece (`§o§x` → **`64×64`**, `layer: 14`)
-- **Slot 13 (Top Middle):** Fuel slot
-- **Slot 22:** Oversized fuel gauge (`§o§v` → **`48×48`**, `layer: 12`)
-- **Slot 29 (Left Middle):** Potion Input A
-- **Slot 30:** Oversized right arrow / live progress bar (`§o§v` → **`48×48`**, `layer: 12`)
-- **Slot 31 (Middle Middle):** Core / Live Combined Potion Output (`§o§v` → **`48×48`**, `layer: 12`)
-- **Slot 32:** Oversized left arrow / live progress bar (`§o§v` → **`48×48`**, `layer: 12`)
-- **Slot 33 (Right Middle):** Potion Input B
-- **Bottom Controls:** `45` Load Fuel, `47` Load Potion A, `49` Exit, `51` Load Potion B, `53` Fuel Tiers Help
-
-### Progress Bar & Live Output Flow (v1.7.1)
-1. Load **Potion A** (`29`), **Potion B** (`33`), and sufficient **Fuel** (`13`).
-2. Combining starts automatically in memory per block location, stepping `0% → 25% → 50% → 75% → 100%` over 4 ~1-second ticks via `system.runInterval`.
-3. While active, slots **`30` & `32`** swap from arrows into progress bars (`ultium_combiner_progress_r` / `ultium_combiner_progress_l`) with live bar text (e.g., `§e[████░░░░] 50%`).
-4. At `100%`, Fuel + Potion A + Potion B are consumed atomically and slot **`31`** is replaced directly with the ready-to-claim **`ultium:combined_potion`** (persisted in world dynamic properties with all combined effects in lore). Tap slot **`31`** to claim it into your inventory.
-5. Missing inputs or weak fuel keep slots `30` & `32` as pointing arrows with clear lore feedback.
-
-### Fuel Tiers
-- **Tier 1 (Basic):** `minecraft:coal`, `minecraft:charcoal`, `minecraft:blaze_powder`
-- **Tier 2 (Strong):** `minecraft:magma_cream`, `minecraft:ghast_tear`, `minecraft:lava_bucket`
-- **Tier 3 (Master):** `minecraft:dragon_breath`, `minecraft:echo_shard`, `minecraft:nether_star`
-
-## Oversized UI Icons (`RP/ui/chest_server_form.json`)
-Buttons whose `#texture` starts with `textures` hide the default `16×16` `non_renderer_item` when `#form_button_text` contains either marker and render unclipped (`clips_children: false` on parent containers, `allow_clipping: false` on icon controls):
-- **`§o§v`** (large, ~2×2 slots): **`[48, 48]`**, `layer: 12`
-- **`§o§x`** (huge / centerpiece, ~3×3 slots): **`[64, 64]`**, `layer: 14`
-
-## PNG Asset Drop-In Paths
-Run `scripts_tools/generate_v1_7_assets.py` (or unzip `ultium_v1_7_1_assets.zip`) and copy the PNGs into:
-- **UI icons (64×64):** `Chest-UI-main/Chest-UI-main/RP/textures/items/`
-- **Block textures (16×16):** `Chest-UI-main/Chest-UI-main/RP/textures/blocks/`
+### Asset Zip & Drop-In Paths (`ultium_v1_7_2_assets.zip`)
+Run `scripts_tools/generate_v1_7_assets.py` or unzip `ultium_v1_7_2_assets.zip`:
+- **`Chest-UI-main/Chest-UI-main/RP/textures/items/`** (20 UI PNGs):
+  - `ultium_combiner_bg_top.png` (`164×56`), `ultium_combiner_bg_mid.png` (`164×56`)
+  - `ultium_combiner_bar_bottom.png` (`164×24`), `ultium_combiner_pillar.png` (`24×72`)
+  - `ultium_combiner_frame.png` (`64×64`), `ultium_combiner_core.png` (`64×64`), `ultium_combined_potion.png` (`64×64`)
+  - `ultium_combiner_fuel_gauge.png` (`48×48`), `ultium_combiner_arrow_l.png` (`48×48`), `ultium_combiner_arrow_r.png` (`48×48`)
+  - `ultium_combiner_progress_l_{25,50,75,100}.png` & `ultium_combiner_progress_r_{25,50,75,100}.png` (`48×48`)
+  - `ultium_combiner_progress_l.png` & `ultium_combiner_progress_r.png` (`48×48`, aliases for 100%)
+- **`Chest-UI-main/Chest-UI-main/RP/textures/blocks/`** (3 block PNGs, `16×16`):
+  - `potion_combiner_top.png`, `potion_combiner_side.png`, `potion_combiner_front.png`

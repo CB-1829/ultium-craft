@@ -1,17 +1,20 @@
 /**
- * Ultium Craft — Potion Combiner (v1.7.1)
+ * Ultium Craft — Potion Combiner (v1.7.2)
  * Block ID: `ultium:potion_combiner`
  * Output Item: `ultium:combined_potion` (effects encoded in lore `§8eff:<id>:<amp>:<ticks>`)
  *
- * 54-slot symmetrical cross/T-layout:
- *   Slot  4: Huge frame centerpiece (§o§x -> 64x64 unclipped)
- *   Slot 13: Fuel slot (Top Middle)
- *   Slot 22: Oversized fuel gauge (§o§v -> 48x48 unclipped)
- *   Slot 29: Potion Input A (Left Middle)
- *   Slot 30: Oversized right arrow / live progress bar (§o§v -> 48x48 unclipped)
- *   Slot 31: Combined Output / Core (§o§v -> 48x48 unclipped)
- *   Slot 32: Oversized left arrow / live progress bar (§o§v -> 48x48 unclipped)
- *   Slot 33: Potion Input B (Right Middle)
+ * 54-slot symmetrical cross/T-layout with giant unclipped machine panels:
+ *   Slot  4: Giant upper machine backdrop (§o§p -> 164x56, layer 8)
+ *   Slot 13: Fuel slot (Top Middle, interactive layer 16)
+ *   Slot 18: Left vertical trim pipe (§o§s -> 24x72, layer 11)
+ *   Slot 22: Oversized fuel gauge (§o§v -> 48x48, layer 12)
+ *   Slot 26: Right vertical trim pipe (§o§s -> 24x72, layer 11)
+ *   Slot 29: Potion Input A (Left Middle, interactive layer 16)
+ *   Slot 30: Oversized right arrow / 4-frame progress bar (§o§v -> 48x48, layer 12)
+ *   Slot 31: Core (§o§x -> 64x64, layer 14) / Ready Combined Output (§o§v -> 48x48, layer 12)
+ *   Slot 32: Oversized left arrow / 4-frame progress bar (§o§v -> 48x48, layer 12)
+ *   Slot 33: Potion Input B (Right Middle, interactive layer 16)
+ *   Slot 40: Giant middle/lower machine backdrop (§o§p -> 164x56, layer 8)
  *   Slot 45: Load Fuel | Slot 47: Load Potion A | Slot 49: Exit | Slot 51: Load Potion B | Slot 53: Fuel Tiers Help
  */
 
@@ -36,19 +39,36 @@ const COMBINERS_META_KEY = 'ultium:combiners_meta';
 const COMBINERS_CHUNK_PREFIX = 'ultium:combiners_c_';
 const COMBINERS_CHUNK_SIZE = 16000;
 
-const OVERSIZED_MARKER = '§o§v'; // 48x48, layer 12
-const HUGE_MARKER = '§o§x';      // 64x64, layer 14
+const OVERSIZED_MARKER = '§o§v'; // 48x48,  layer 12
+const HUGE_MARKER = '§o§x';      // 64x64,  layer 14
+const WIDE_MARKER = '§o§w';      // 164x24, layer 10
+const PLATE_MARKER = '§o§p';     // 164x56, layer 8
+const PILLAR_MARKER = '§o§s';    // 24x72,  layer 11
 
 const PROGRESS_STEP_AMOUNT = 25; // 4 steps of ~1 second each (25% -> 50% -> 75% -> 100%)
 const PROGRESS_INTERVAL_TICKS = 20;
 
 const TEX = {
+	bgTop: 'textures/items/ultium_combiner_bg_top',
+	bgMid: 'textures/items/ultium_combiner_bg_mid',
+	barBottom: 'textures/items/ultium_combiner_bar_bottom',
+	pillar: 'textures/items/ultium_combiner_pillar',
 	frame: 'textures/items/ultium_combiner_frame',
 	fuelGauge: 'textures/items/ultium_combiner_fuel_gauge',
 	arrowR: 'textures/items/ultium_combiner_arrow_r',
 	arrowL: 'textures/items/ultium_combiner_arrow_l',
-	progressR: 'textures/items/ultium_combiner_progress_r',
-	progressL: 'textures/items/ultium_combiner_progress_l',
+	progressR: {
+		25: 'textures/items/ultium_combiner_progress_r_25',
+		50: 'textures/items/ultium_combiner_progress_r_50',
+		75: 'textures/items/ultium_combiner_progress_r_75',
+		100: 'textures/items/ultium_combiner_progress_r_100',
+	},
+	progressL: {
+		25: 'textures/items/ultium_combiner_progress_l_25',
+		50: 'textures/items/ultium_combiner_progress_l_50',
+		75: 'textures/items/ultium_combiner_progress_l_75',
+		100: 'textures/items/ultium_combiner_progress_l_100',
+	},
 	core: 'textures/items/ultium_combiner_core',
 	combinedPotion: 'textures/items/ultium_combined_potion',
 	add: 'textures/items/ultium_add',
@@ -123,6 +143,13 @@ const EFFECT_KEYWORDS = [
 
 /** @type {Map<string, { progress: number, mergedEffects: Array<{ id: string, amp: number, ticks: number }> }>} */
 const combinerJobs = new Map();
+
+function snapProgressFrame(progress) {
+	if (progress >= 100) return 100;
+	if (progress >= 75) return 75;
+	if (progress >= 50) return 50;
+	return 25;
+}
 
 function formatProgressBar(progress) {
 	const clamped = Math.max(0, Math.min(100, Math.floor(progress)));
@@ -370,7 +397,6 @@ function syncCombinerJob(locationKey, state) {
 
 function completeJobAtomically(locationKey, job) {
 	const state = getCombinerState(locationKey);
-	// Guard against double-completion or ingredients being removed right before tick
 	if (state.output || !state.fuel || !state.inputA || !state.inputB) {
 		combinerJobs.delete(locationKey);
 		return;
@@ -382,7 +408,6 @@ function completeJobAtomically(locationKey, job) {
 		combinerJobs.delete(locationKey);
 		return;
 	}
-	// Atomically consume Fuel + Potion A + Potion B and store output in slot 31
 	state.fuel = null;
 	state.inputA = null;
 	state.inputB = null;
@@ -392,7 +417,7 @@ function completeJobAtomically(locationKey, job) {
 }
 
 // ---------------------------------------------------------------------------
-// Potion Combiner Chest UI (54-slot symmetrical cross/T-layout)
+// Potion Combiner Chest UI (54-slot cross/T-layout + giant unclipped panels)
 // ---------------------------------------------------------------------------
 
 export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
@@ -409,11 +434,17 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 	const job = syncCombinerJob(locationKey, state);
 	const isCombining = Boolean(job && !hasOutput);
 	const barText = isCombining ? formatProgressBar(job.progress) : '';
+	const framePct = isCombining ? snapProgressFrame(job.progress) : 25;
 
 	const form = new ChestFormData('54').title('§l§5Potion Combiner');
 
-	// Slot 4: Huge centerpiece frame (§o§x -> 64x64, layer 14)
-	form.button(4, HUGE_MARKER + '§8Combiner Frame', ['§7Cross-layout Infusion Matrix'], TEX.frame, 1);
+	// Giant backdrop plates (layer 8 — behind all interactive slots & gauges, hover suppressed)
+	form.button(4, PLATE_MARKER + ' ', [], TEX.bgTop, 1);
+	form.button(40, PLATE_MARKER + ' ', [], TEX.bgMid, 1);
+
+	// Vertical side trim pillars (layer 11 — cover left/right outer chest lines, hover suppressed)
+	form.button(18, PILLAR_MARKER + ' ', [], TEX.pillar, 1);
+	form.button(26, PILLAR_MARKER + ' ', [], TEX.pillar, 1);
 
 	// Slot 22: Oversized fuel gauge (§o§v -> 48x48, layer 12)
 	form.button(
@@ -428,7 +459,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		1
 	);
 
-	// Slots 30 & 32: Oversized arrows -> swap into live Progress Bars while combining (§o§v -> 48x48)
+	// Slots 30 & 32: Oversized arrows -> 4-frame live Progress Bars while combining (§o§v -> 48x48, layer 12)
 	if (isCombining) {
 		form.button(
 			30,
@@ -438,7 +469,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 				barText,
 				'§7Tap to refresh live progress.',
 			],
-			TEX.progressR,
+			TEX.progressR[framePct],
 			1
 		);
 		form.button(
@@ -449,7 +480,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 				barText,
 				'§7Tap to refresh live progress.',
 			],
-			TEX.progressL,
+			TEX.progressL[framePct],
 			1
 		);
 	} else {
@@ -463,7 +494,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		form.button(32, OVERSIZED_MARKER + '§d←', arrowLoreB, TEX.arrowL, 1);
 	}
 
-	// Core Slot 13: Fuel (Top Middle)
+	// Core Slot 13: Fuel (Top Middle, interactive layer 16)
 	if (state.fuel && fuelInfo) {
 		form.button(
 			13,
@@ -480,7 +511,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		);
 	}
 
-	// Core Slot 29: Potion Input A (Left Middle)
+	// Core Slot 29: Potion Input A (Left Middle, interactive layer 16)
 	if (state.inputA) {
 		form.button(
 			29,
@@ -497,7 +528,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		);
 	}
 
-	// Core Slot 31: Combined Output / Core (§o§v -> 48x48, layer 12)
+	// Core Slot 31: Combined Output (§o§v 48x48, layer 12) OR Ornate Alchemy Core (§o§x 64x64, layer 14)
 	if (hasOutput) {
 		const outEffects = state.output.effects;
 		form.button(
@@ -516,7 +547,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 	} else if (isCombining) {
 		form.button(
 			31,
-			OVERSIZED_MARKER + `§e§lInfusing... ${job.progress}%`,
+			HUGE_MARKER + `§e§lInfusing... ${job.progress}%`,
 			[
 				barText,
 				'§7--- Preview ---',
@@ -532,7 +563,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 	} else {
 		form.button(
 			31,
-			OVERSIZED_MARKER + '§d§lCombiner Core',
+			HUGE_MARKER + '§d§lCombiner Core',
 			[
 				hasBoth
 					? `§7Required Fuel: ${TIER_NAMES[requiredTier]}`
@@ -553,7 +584,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		);
 	}
 
-	// Core Slot 33: Potion Input B (Right Middle)
+	// Core Slot 33: Potion Input B (Right Middle, interactive layer 16)
 	if (state.inputB) {
 		form.button(
 			33,
@@ -570,7 +601,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		);
 	}
 
-	// Bottom Controls
+	// Bottom Controls (interactive layer 16)
 	form.button(45, '§6§lLoad Fuel', ['§7Pick fuel from inventory', '§8(Tier 1, 2, or 3)'], TEX.add, 1);
 	form.button(47, '§b§lLoad Potion A', ['§7Pick Potion A from inventory'], TEX.add, 1);
 	form.button(49, '§c§lExit', ['§7Close Potion Combiner'], TEX.exit, 1);
@@ -587,8 +618,8 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		if (sel === 47) return openPotionPicker(player, locationKey, 'inputA');
 		if (sel === 51) return openPotionPicker(player, locationKey, 'inputB');
 
-		// Tap progress bars to refresh live state
-		if (sel === 30 || sel === 32) {
+		// Tap progress bars or decorative plates to refresh live state harmlessly
+		if (sel === 4 || sel === 18 || sel === 26 || sel === 30 || sel === 32 || sel === 40) {
 			return openCombinerUI(player, locationKey);
 		}
 
@@ -772,7 +803,6 @@ function openFuelTiersHelp(player, locationKey) {
 // ---------------------------------------------------------------------------
 
 export function initCombiner() {
-	// Step active combiner progress bars every ~1 second (20 ticks)
 	try {
 		system.runInterval(() => {
 			if (combinerJobs.size === 0) return;
@@ -788,7 +818,6 @@ export function initCombiner() {
 		console.error('[Ultium Craft] Failed to start combiner progress interval:', err);
 	}
 
-	// Open Potion Combiner UI when interacting with the custom block
 	try {
 		world.afterEvents.playerInteractWithBlock.subscribe(event => {
 			const { player, block } = event;
@@ -801,7 +830,6 @@ export function initCombiner() {
 		console.error('[Ultium Craft] Failed to subscribe to playerInteractWithBlock:', err);
 	}
 
-	// Apply all stored effects when drinking a Combined Potion
 	try {
 		world.afterEvents.itemCompleteUse.subscribe(event => {
 			const { source, itemStack } = event;
