@@ -1,16 +1,16 @@
 /**
- * Ultium Craft — Potion Combiner (v1.7.0)
+ * Ultium Craft — Potion Combiner (v1.7.1)
  * Block ID: `ultium:potion_combiner`
  * Output Item: `ultium:combined_potion` (effects encoded in lore `§8eff:<id>:<amp>:<ticks>`)
  *
  * 54-slot symmetrical cross/T-layout:
- *   Slot  4: Oversized frame accent (§o§v)
+ *   Slot  4: Huge frame centerpiece (§o§x -> 64x64 unclipped)
  *   Slot 13: Fuel slot (Top Middle)
- *   Slot 22: Oversized fuel gauge (§o§v)
+ *   Slot 22: Oversized fuel gauge (§o§v -> 48x48 unclipped)
  *   Slot 29: Potion Input A (Left Middle)
- *   Slot 30: Oversized right arrow (§o§v)
- *   Slot 31: Combined Output / Combine trigger (Middle Middle)
- *   Slot 32: Oversized left arrow (§o§v)
+ *   Slot 30: Oversized right arrow / live progress bar (§o§v -> 48x48 unclipped)
+ *   Slot 31: Combined Output / Core (§o§v -> 48x48 unclipped)
+ *   Slot 32: Oversized left arrow / live progress bar (§o§v -> 48x48 unclipped)
  *   Slot 33: Potion Input B (Right Middle)
  *   Slot 45: Load Fuel | Slot 47: Load Potion A | Slot 49: Exit | Slot 51: Load Potion B | Slot 53: Fuel Tiers Help
  */
@@ -36,13 +36,19 @@ const COMBINERS_META_KEY = 'ultium:combiners_meta';
 const COMBINERS_CHUNK_PREFIX = 'ultium:combiners_c_';
 const COMBINERS_CHUNK_SIZE = 16000;
 
-const OVERSIZED_MARKER = '§o§v';
+const OVERSIZED_MARKER = '§o§v'; // 48x48, layer 12
+const HUGE_MARKER = '§o§x';      // 64x64, layer 14
+
+const PROGRESS_STEP_AMOUNT = 25; // 4 steps of ~1 second each (25% -> 50% -> 75% -> 100%)
+const PROGRESS_INTERVAL_TICKS = 20;
 
 const TEX = {
 	frame: 'textures/items/ultium_combiner_frame',
 	fuelGauge: 'textures/items/ultium_combiner_fuel_gauge',
 	arrowR: 'textures/items/ultium_combiner_arrow_r',
 	arrowL: 'textures/items/ultium_combiner_arrow_l',
+	progressR: 'textures/items/ultium_combiner_progress_r',
+	progressL: 'textures/items/ultium_combiner_progress_l',
 	core: 'textures/items/ultium_combiner_core',
 	combinedPotion: 'textures/items/ultium_combined_potion',
 	add: 'textures/items/ultium_add',
@@ -77,8 +83,6 @@ const POTION_TYPE_IDS = new Set([
 	COMBINED_POTION_ID,
 ]);
 
-// Keyword -> Bedrock effectId map for vanilla potions whose ItemStack API
-// doesn't expose raw potion effect data in stable 2.1.0.
 const EFFECT_KEYWORDS = [
 	['night_vision', 'night_vision'],
 	['night vision', 'night_vision'],
@@ -112,6 +116,22 @@ const EFFECT_KEYWORDS = [
 	['levitation', 'levitation'],
 	['wither', 'wither'],
 ];
+
+// ---------------------------------------------------------------------------
+// In-Memory Live Progress Tracking (keyed by block locationKey)
+// ---------------------------------------------------------------------------
+
+/** @type {Map<string, { progress: number, mergedEffects: Array<{ id: string, amp: number, ticks: number }> }>} */
+const combinerJobs = new Map();
+
+function formatProgressBar(progress) {
+	const clamped = Math.max(0, Math.min(100, Math.floor(progress)));
+	const totalBars = 8;
+	const filled = Math.round((clamped / 100) * totalBars);
+	const empty = totalBars - filled;
+	const color = clamped >= 100 ? '§a' : clamped >= 50 ? '§e' : '§6';
+	return `${color}[${'█'.repeat(filled)}${'░'.repeat(empty)}] ${clamped}%`;
+}
 
 // ---------------------------------------------------------------------------
 // Chunked World Dynamic Property Persistence
@@ -166,20 +186,22 @@ function getCombinerState(locationKey) {
 			fuel: s.fuel ?? null,
 			inputA: s.inputA ?? null,
 			inputB: s.inputB ?? null,
+			output: s.output ?? null,
 		};
 	}
-	return { fuel: null, inputA: null, inputB: null };
+	return { fuel: null, inputA: null, inputB: null, output: null };
 }
 
 function saveCombinerState(locationKey, state) {
 	const all = readAllCombiners();
-	if (!state.fuel && !state.inputA && !state.inputB) {
+	if (!state.fuel && !state.inputA && !state.inputB && !state.output) {
 		delete all[locationKey];
 	} else {
 		all[locationKey] = {
 			fuel: state.fuel ?? null,
 			inputA: state.inputA ?? null,
 			inputB: state.inputB ?? null,
+			output: state.output ?? null,
 		};
 	}
 	writeAllCombiners(all);
@@ -226,7 +248,6 @@ function extractPotionDataFromItem(item) {
 		};
 	}
 
-	// Best-effort heuristic for vanilla potion items via custom nameTag or lore
 	const haystack = `${displayName} ${lore.join(' ')}`.toLowerCase();
 	let matchedId = null;
 	for (const [kw, effId] of EFFECT_KEYWORDS) {
@@ -240,7 +261,7 @@ function extractPotionDataFromItem(item) {
 	if (/\bii\b|\b2\b/.test(haystack)) amp = 1;
 	if (/\biii\b|\b3\b/.test(haystack)) amp = 2;
 
-	let ticks = 3600; // 3m default
+	let ticks = 3600;
 	if (/\+\b|long|8:00|extended/.test(haystack)) ticks = 9600;
 
 	return {
@@ -295,22 +316,79 @@ function createCombinedPotionStack(mergedEffects) {
 	return item;
 }
 
+function giveItemSafe(player, stack) {
+	const inv = player.getComponent('inventory')?.container;
+	if (inv) {
+		const leftover = inv.addItem(stack);
+		if (leftover && leftover.amount > 0) {
+			player.dimension.spawnItem(leftover, player.location);
+		}
+	} else {
+		player.dimension.spawnItem(stack, player.location);
+	}
+}
+
 function givePotionEntryBack(player, entry) {
 	if (!entry) return;
 	if (entry.typeId === COMBINED_POTION_ID && Array.isArray(entry.effects)) {
-		const stack = createCombinedPotionStack(entry.effects);
-		const inv = player.getComponent('inventory')?.container;
-		if (inv) {
-			const leftover = inv.addItem(stack);
-			if (leftover && leftover.amount > 0) {
-				player.dimension.spawnItem(leftover, player.location);
-			}
-		} else {
-			player.dimension.spawnItem(stack, player.location);
-		}
+		giveItemSafe(player, createCombinedPotionStack(entry.effects));
 		return;
 	}
 	giveMaterial(player, entry.typeId, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Live Job Lifecycle Helpers
+// ---------------------------------------------------------------------------
+
+function syncCombinerJob(locationKey, state) {
+	if (state.output) {
+		combinerJobs.delete(locationKey);
+		return null;
+	}
+	const fuelInfo = state.fuel ? FUEL_TIERS[state.fuel.typeId] : null;
+	const hasBoth = Boolean(state.inputA && state.inputB);
+	if (!hasBoth || !fuelInfo) {
+		combinerJobs.delete(locationKey);
+		return null;
+	}
+	const merged = mergeEffects(state.inputA.effects ?? [], state.inputB.effects ?? []);
+	const requiredTier = computeRequiredTier(state.inputA, state.inputB, merged);
+	if (fuelInfo.tier < requiredTier) {
+		combinerJobs.delete(locationKey);
+		return null;
+	}
+	let job = combinerJobs.get(locationKey);
+	if (!job) {
+		job = { progress: 0, mergedEffects: merged };
+		combinerJobs.set(locationKey, job);
+	} else {
+		job.mergedEffects = merged;
+	}
+	return job;
+}
+
+function completeJobAtomically(locationKey, job) {
+	const state = getCombinerState(locationKey);
+	// Guard against double-completion or ingredients being removed right before tick
+	if (state.output || !state.fuel || !state.inputA || !state.inputB) {
+		combinerJobs.delete(locationKey);
+		return;
+	}
+	const fuelInfo = FUEL_TIERS[state.fuel.typeId];
+	const merged = mergeEffects(state.inputA.effects ?? [], state.inputB.effects ?? []);
+	const requiredTier = computeRequiredTier(state.inputA, state.inputB, merged);
+	if (!fuelInfo || fuelInfo.tier < requiredTier) {
+		combinerJobs.delete(locationKey);
+		return;
+	}
+	// Atomically consume Fuel + Potion A + Potion B and store output in slot 31
+	state.fuel = null;
+	state.inputA = null;
+	state.inputB = null;
+	state.output = { effects: job.mergedEffects.length > 0 ? job.mergedEffects : merged };
+	saveCombinerState(locationKey, state);
+	combinerJobs.delete(locationKey);
 }
 
 // ---------------------------------------------------------------------------
@@ -325,12 +403,19 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		? mergeEffects(state.inputA.effects ?? [], state.inputB.effects ?? [])
 		: [];
 	const requiredTier = hasBoth ? computeRequiredTier(state.inputA, state.inputB, merged) : 1;
-	const canCombine = Boolean(hasBoth && fuelInfo && fuelInfo.tier >= requiredTier);
+	const fuelTooWeak = Boolean(hasBoth && (!fuelInfo || fuelInfo.tier < requiredTier));
+	const hasOutput = Boolean(state.output && Array.isArray(state.output.effects));
+
+	const job = syncCombinerJob(locationKey, state);
+	const isCombining = Boolean(job && !hasOutput);
+	const barText = isCombining ? formatProgressBar(job.progress) : '';
 
 	const form = new ChestFormData('54').title('§l§5Potion Combiner');
 
-	// Oversized decorative connector icons (§o§v triggers 30x30 unclipped rendering in RP)
-	form.button(4, OVERSIZED_MARKER + '§8Combiner Frame', ['§7Cross-layout Infusion Matrix'], TEX.frame, 1);
+	// Slot 4: Huge centerpiece frame (§o§x -> 64x64, layer 14)
+	form.button(4, HUGE_MARKER + '§8Combiner Frame', ['§7Cross-layout Infusion Matrix'], TEX.frame, 1);
+
+	// Slot 22: Oversized fuel gauge (§o§v -> 48x48, layer 12)
 	form.button(
 		22,
 		OVERSIZED_MARKER + (fuelInfo ? `${TIER_NAMES[fuelInfo.tier]} §7Fuel Ready` : '§8Fuel Gauge'),
@@ -342,8 +427,41 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		TEX.fuelGauge,
 		1
 	);
-	form.button(30, OVERSIZED_MARKER + '§d→', ['§7Potion A flows to Core'], TEX.arrowR, 1);
-	form.button(32, OVERSIZED_MARKER + '§d←', ['§7Potion B flows to Core'], TEX.arrowL, 1);
+
+	// Slots 30 & 32: Oversized arrows -> swap into live Progress Bars while combining (§o§v -> 48x48)
+	if (isCombining) {
+		form.button(
+			30,
+			OVERSIZED_MARKER + barText,
+			[
+				'§dInfusing Potion A...',
+				barText,
+				'§7Tap to refresh live progress.',
+			],
+			TEX.progressR,
+			1
+		);
+		form.button(
+			32,
+			OVERSIZED_MARKER + barText,
+			[
+				'§dInfusing Potion B...',
+				barText,
+				'§7Tap to refresh live progress.',
+			],
+			TEX.progressL,
+			1
+		);
+	} else {
+		const arrowLoreA = hasBoth && fuelTooWeak
+			? [`§cFuel too weak! Need Tier ${requiredTier}+.`]
+			: ['§7Potion A flows to Core'];
+		const arrowLoreB = hasBoth && fuelTooWeak
+			? [`§cFuel too weak! Need Tier ${requiredTier}+.`]
+			: ['§7Potion B flows to Core'];
+		form.button(30, OVERSIZED_MARKER + '§d→', arrowLoreA, TEX.arrowR, 1);
+		form.button(32, OVERSIZED_MARKER + '§d←', arrowLoreB, TEX.arrowL, 1);
+	}
 
 	// Core Slot 13: Fuel (Top Middle)
 	if (state.fuel && fuelInfo) {
@@ -353,7 +471,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 			[
 				`${TIER_NAMES[fuelInfo.tier]}`,
 				'',
-				'§cTap to remove fuel.',
+				isCombining ? '§eRemoving cancels active combine.' : '§cTap to remove fuel.',
 			],
 			state.fuel.typeId,
 			1,
@@ -370,7 +488,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 			[
 				...(state.inputA.effects ?? []).map(formatEffectLine),
 				'',
-				'§cTap to remove Potion A.',
+				isCombining ? '§eRemoving cancels active combine.' : '§cTap to remove Potion A.',
 			],
 			state.inputA.typeId === COMBINED_POTION_ID ? TEX.combinedPotion : state.inputA.typeId,
 			1,
@@ -379,30 +497,61 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		);
 	}
 
-	// Core Slot 31: Combined Output / Combine Trigger (Middle Middle)
-	form.button(
-		31,
-		canCombine ? '§a§lCOMBINE POTIONS!' : '§d§lCombine Output',
-		[
-			hasBoth
-				? `§7Required Fuel: ${TIER_NAMES[requiredTier]}`
-				: '§7Load Potion A (left) and Potion B (right).',
-			hasBoth
-				? `§7Loaded Fuel: ${fuelInfo ? TIER_NAMES[fuelInfo.tier] : '§cNone'}`
-				: '§7Load Fuel in slot 13 (top).',
-			...(merged.length > 0 ? ['§7--- Preview ---', ...merged.slice(0, 6).map(formatEffectLine)] : []),
-			'',
-			canCombine
-				? '§eTap to fuse into Combined Potion!'
-				: hasBoth && fuelInfo && fuelInfo.tier < requiredTier
-				? `§cFuel too weak! Need Tier ${requiredTier}+.`
-				: '§8Waiting for ingredients + fuel.',
-		],
-		canCombine ? TEX.combinedPotion : TEX.core,
-		1,
-		0,
-		canCombine
-	);
+	// Core Slot 31: Combined Output / Core (§o§v -> 48x48, layer 12)
+	if (hasOutput) {
+		const outEffects = state.output.effects;
+		form.button(
+			31,
+			OVERSIZED_MARKER + `§d§lCombined Potion §7(${outEffects.length} Effects)`,
+			[
+				...outEffects.map(formatEffectLine),
+				'',
+				'§a§lTap to claim into inventory!',
+			],
+			TEX.combinedPotion,
+			1,
+			0,
+			true
+		);
+	} else if (isCombining) {
+		form.button(
+			31,
+			OVERSIZED_MARKER + `§e§lInfusing... ${job.progress}%`,
+			[
+				barText,
+				'§7--- Preview ---',
+				...job.mergedEffects.slice(0, 6).map(formatEffectLine),
+				'',
+				'§eTap to refresh live progress.',
+			],
+			TEX.core,
+			1,
+			0,
+			true
+		);
+	} else {
+		form.button(
+			31,
+			OVERSIZED_MARKER + '§d§lCombiner Core',
+			[
+				hasBoth
+					? `§7Required Fuel: ${TIER_NAMES[requiredTier]}`
+					: '§7Load Potion A (left) and Potion B (right).',
+				hasBoth
+					? `§7Loaded Fuel: ${fuelInfo ? TIER_NAMES[fuelInfo.tier] : '§cNone'}`
+					: '§7Load Fuel in slot 13 (top).',
+				...(merged.length > 0 ? ['§7--- Preview ---', ...merged.slice(0, 6).map(formatEffectLine)] : []),
+				'',
+				hasBoth && fuelTooWeak
+					? `§cFuel too weak! Need Tier ${requiredTier}+.`
+					: '§8Auto-combines once ready.',
+			],
+			TEX.core,
+			1,
+			0,
+			false
+		);
+	}
 
 	// Core Slot 33: Potion Input B (Right Middle)
 	if (state.inputB) {
@@ -412,7 +561,7 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 			[
 				...(state.inputB.effects ?? []).map(formatEffectLine),
 				'',
-				'§cTap to remove Potion B.',
+				isCombining ? '§eRemoving cancels active combine.' : '§cTap to remove Potion B.',
 			],
 			state.inputB.typeId === COMBINED_POTION_ID ? TEX.combinedPotion : state.inputB.typeId,
 			1,
@@ -438,60 +587,58 @@ export function openCombinerUI(player, locationKey = `cmd:${player.id}`) {
 		if (sel === 47) return openPotionPicker(player, locationKey, 'inputA');
 		if (sel === 51) return openPotionPicker(player, locationKey, 'inputB');
 
-		// Remove loaded items when tapping their slots
+		// Tap progress bars to refresh live state
+		if (sel === 30 || sel === 32) {
+			return openCombinerUI(player, locationKey);
+		}
+
+		// Remove loaded items when tapping their slots (cancels any active combine)
 		if (sel === 13 && state.fuel) {
+			combinerJobs.delete(locationKey);
 			giveMaterial(player, state.fuel.typeId, 1);
 			state.fuel = null;
 			saveCombinerState(locationKey, state);
 			return openCombinerUI(player, locationKey);
 		}
 		if (sel === 29 && state.inputA) {
+			combinerJobs.delete(locationKey);
 			givePotionEntryBack(player, state.inputA);
 			state.inputA = null;
 			saveCombinerState(locationKey, state);
 			return openCombinerUI(player, locationKey);
 		}
 		if (sel === 33 && state.inputB) {
+			combinerJobs.delete(locationKey);
 			givePotionEntryBack(player, state.inputB);
 			state.inputB = null;
 			saveCombinerState(locationKey, state);
 			return openCombinerUI(player, locationKey);
 		}
 
-		// Combine trigger (Slot 31)
+		// Slot 31: Claim ready combined potion output OR refresh/report status
 		if (sel === 31) {
-			if (!state.inputA || !state.inputB) {
+			const live = getCombinerState(locationKey);
+			if (live.output && Array.isArray(live.output.effects)) {
+				const outEffects = live.output.effects;
+				live.output = null;
+				saveCombinerState(locationKey, live);
+				giveItemSafe(player, createCombinedPotionStack(outEffects));
+				player.sendMessage(`§d[Combiner] §fClaimed Combined Potion (§b${outEffects.length} §feffects)!`);
+				return openCombinerUI(player, locationKey);
+			}
+			const liveJob = combinerJobs.get(locationKey);
+			if (liveJob) {
+				return openCombinerUI(player, locationKey);
+			}
+			if (!live.inputA || !live.inputB) {
 				player.sendMessage('§c[Combiner] Load both Potion A and Potion B first.');
-				return openCombinerUI(player, locationKey);
-			}
-			if (!state.fuel || !fuelInfo) {
+			} else if (!live.fuel || !FUEL_TIERS[live.fuel.typeId]) {
 				player.sendMessage('§c[Combiner] Load Fuel in the top slot first.');
-				return openCombinerUI(player, locationKey);
-			}
-			if (fuelInfo.tier < requiredTier) {
+			} else if (FUEL_TIERS[live.fuel.typeId].tier < requiredTier) {
 				player.sendMessage(
-					`§c[Combiner] Fuel too weak! Loaded ${TIER_NAMES[fuelInfo.tier]}§c, but this combine needs Tier ${requiredTier}+.`
+					`§c[Combiner] Fuel too weak! Loaded ${TIER_NAMES[FUEL_TIERS[live.fuel.typeId].tier]}§c, needs Tier ${requiredTier}+.`
 				);
-				return openCombinerUI(player, locationKey);
 			}
-
-			const outStack = createCombinedPotionStack(merged);
-			const inv = player.getComponent('inventory')?.container;
-			if (inv) {
-				const leftover = inv.addItem(outStack);
-				if (leftover && leftover.amount > 0) {
-					player.dimension.spawnItem(leftover, player.location);
-				}
-			} else {
-				player.dimension.spawnItem(outStack, player.location);
-			}
-
-			state.fuel = null;
-			state.inputA = null;
-			state.inputB = null;
-			saveCombinerState(locationKey, state);
-
-			player.sendMessage(`§d[Combiner] §fFused §b${merged.length} §feffects into a Combined Potion!`);
 			return openCombinerUI(player, locationKey);
 		}
 
@@ -536,8 +683,10 @@ function openFuelPicker(player, locationKey) {
 			player.sendMessage('§c[Combiner] Fuel item missing from inventory.');
 			return openCombinerUI(player, locationKey);
 		}
+		combinerJobs.delete(locationKey);
 		state.fuel = { typeId };
 		saveCombinerState(locationKey, state);
+		syncCombinerJob(locationKey, state);
 		return openCombinerUI(player, locationKey);
 	});
 }
@@ -593,8 +742,10 @@ function openPotionPicker(player, locationKey, targetSlot) {
 			liveInv.setItem(picked.invSlot, liveItem);
 		}
 
+		combinerJobs.delete(locationKey);
 		state[targetSlot] = entry;
 		saveCombinerState(locationKey, state);
+		syncCombinerJob(locationKey, state);
 		return openCombinerUI(player, locationKey);
 	});
 }
@@ -617,10 +768,26 @@ function openFuelTiersHelp(player, locationKey) {
 }
 
 // ---------------------------------------------------------------------------
-// Event Hooks: Block Interact + Combined Potion Drinking
+// Event Hooks: Progress Ticker + Block Interact + Combined Potion Drinking
 // ---------------------------------------------------------------------------
 
 export function initCombiner() {
+	// Step active combiner progress bars every ~1 second (20 ticks)
+	try {
+		system.runInterval(() => {
+			if (combinerJobs.size === 0) return;
+			for (const [locationKey, job] of [...combinerJobs.entries()]) {
+				const next = Math.min(100, job.progress + PROGRESS_STEP_AMOUNT);
+				job.progress = next;
+				if (next >= 100) {
+					completeJobAtomically(locationKey, job);
+				}
+			}
+		}, PROGRESS_INTERVAL_TICKS);
+	} catch (err) {
+		console.error('[Ultium Craft] Failed to start combiner progress interval:', err);
+	}
+
 	// Open Potion Combiner UI when interacting with the custom block
 	try {
 		world.afterEvents.playerInteractWithBlock.subscribe(event => {

@@ -21,7 +21,8 @@
         "grid_dimensions": "$grid_size",
         "grid_item_template": "chest_ui.inventory_item_panel",
         "collection_name": "form_buttons",
-        "layer": 1
+        "layer": 1,
+        "clips_children": false
     },
     "chest_ui_template": {
         "type": "panel",
@@ -58,6 +59,7 @@
                                     "100%c",
                                     "100%c"
                                 ],
+                                "clips_children": false,
                                 "controls": [
                                     {
                                         "stack": {
@@ -67,6 +69,7 @@
                                                 "162px",
                                                 "100%c"
                                             ],
+                                            "clips_children": false,
                                             "controls": [
                                                 {
                                                     "gap@common.empty_panel": {
@@ -249,6 +252,7 @@
     },
     "inventory_item@common.button": {
         "$pressed_button_name": "button.form_button_click",
+        "clips_children": false,
         "bindings": [
             {
                 "binding_name": "#null",
@@ -336,6 +340,9 @@
             },
             {
                 "oversized_item@chest_ui.oversized_item": {}
+            },
+            {
+                "huge_item@chest_ui.huge_item": {}
             }
         ]
     },
@@ -376,6 +383,9 @@
                 "oversized_item@chest_ui.oversized_item": {}
             },
             {
+                "huge_item@chest_ui.huge_item": {}
+            },
+            {
                 "item_details@chest_ui.item_details": {}
             },
             {
@@ -412,6 +422,9 @@
             },
             {
                 "oversized_item@chest_ui.oversized_item": {}
+            },
+            {
+                "huge_item@chest_ui.huge_item": {}
             },
             {
                 "focus_border@chest_ui.focus_border": {}
@@ -618,7 +631,7 @@
             },
             {
                 "binding_type": "view",
-                "source_property_name": "((#form_button_text - '§o§v') = #form_button_text)",
+                "source_property_name": "(((#form_button_text - '§o§v') = #form_button_text) and ((#form_button_text - '§o§x') = #form_button_text))",
                 "target_property_name": "#visible"
             }
         ]
@@ -626,8 +639,8 @@
     "oversized_item": {
         "type": "image",
         "size": [
-            30,
-            30
+            48,
+            48
         ],
         "layer": 12,
         "allow_clipping": false,
@@ -655,7 +668,44 @@
             },
             {
                 "binding_type": "view",
-                "source_property_name": "(not ((#form_button_text - '§o§v') = #form_button_text))",
+                "source_property_name": "((not ((#form_button_text - '§o§v') = #form_button_text)) and ((#form_button_text - '§o§x') = #form_button_text))",
+                "target_property_name": "#visible"
+            }
+        ]
+    },
+    "huge_item": {
+        "type": "image",
+        "size": [
+            64,
+            64
+        ],
+        "layer": 14,
+        "allow_clipping": false,
+        "bindings": [
+            {
+                "binding_name": "#form_button_texture",
+                "binding_name_override": "#texture",
+                "binding_type": "collection",
+                "binding_collection_name": "form_buttons"
+            },
+            {
+                "binding_name": "#form_button_text",
+                "binding_type": "collection",
+                "binding_collection_name": "form_buttons"
+            },
+            {
+                "binding_type": "view",
+                "source_property_name": "(not ((#texture = '') or (#texture = 'loading')))",
+                "target_property_name": "#visible"
+            },
+            {
+                "binding_type": "view",
+                "source_property_name": "(('%.8s' * #texture) = 'textures')",
+                "target_property_name": "#visible"
+            },
+            {
+                "binding_type": "view",
+                "source_property_name": "(not ((#form_button_text - '§o§x') = #form_button_text))",
                 "target_property_name": "#visible"
             }
         ]

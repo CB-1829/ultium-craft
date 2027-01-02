@@ -19,6 +19,8 @@
 		"ultium_combiner_fuel_gauge": { "textures": "textures/items/ultium_combiner_fuel_gauge" },
 		"ultium_combiner_arrow_l": { "textures": "textures/items/ultium_combiner_arrow_l" },
 		"ultium_combiner_arrow_r": { "textures": "textures/items/ultium_combiner_arrow_r" },
+		"ultium_combiner_progress_l": { "textures": "textures/items/ultium_combiner_progress_l" },
+		"ultium_combiner_progress_r": { "textures": "textures/items/ultium_combiner_progress_r" },
 		"ultium_combiner_core": { "textures": "textures/items/ultium_combiner_core" },
 		"ultium_combiner_frame": { "textures": "textures/items/ultium_combiner_frame" },
 		"ultium_combined_potion": { "textures": "textures/items/ultium_combined_potion" }
